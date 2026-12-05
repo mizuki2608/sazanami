@@ -33,8 +33,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const sort = parseNoteListSort(url.searchParams.get('sort'));
 
 	try {
-		// 検索時のみ配信モードを見る（設定OFFなら従来どおり）
-		const broadcastMode = search ? await getBroadcastMode(session.session.userId) : false;
+		// 配信モード中は一覧・検索のどちらでも非公開ノートを返さない（設定OFFなら従来どおり）
+		const broadcastMode = await getBroadcastMode(session.session.userId);
 
 		const baseWhere: SQL[] = [eq(notes.userId, session.session.userId)];
 		if (status) baseWhere.push(eq(notes.status, status));
