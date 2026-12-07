@@ -33,10 +33,12 @@ export function createAuth(platformEnv?: Record<string, string>) {
 		secret: authSecret,
 		// セッションは4週間（既定は7日）。ブラウザを閉じてもログインが残るよう、
 		// cookie の Max-Age もこの expiresIn に追従する（better-auth の既定挙動）。
-		// updateAge=1日: 1日以上あけて訪問すると有効期限が28日先へ延長される（スライディング）。
+		// updateAge は expiresIn と同じにして「期限直前まで更新しない」＝トークン再発行を
+		// 起こさない。updateAge を24時間にすると毎日トークンが再発行され、その Set-Cookie を
+		// 取りこぼした端末（PWA・SW経由のアクセス等）が約1日でログアウトする事象が出る。
 		session: {
 			expiresIn: 60 * 60 * 24 * 28,
-			updateAge: 60 * 60 * 24
+			updateAge: 60 * 60 * 24 * 28
 		},
 		emailAndPassword: {
 			enabled: true,
