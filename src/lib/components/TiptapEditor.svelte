@@ -22,7 +22,13 @@
 	import { goto } from '$app/navigation';
 	import { toAvifOrOriginal } from '$lib/utils/image-convert';
 	import { fetchLinkTitle } from '$lib/utils/link-title';
-	import { insertTableAtBlock } from '$lib/utils/table-block';
+	import {
+		activeTableInfo,
+		deleteTableWithEmptyParagraph,
+		insertTableAtBlock,
+		isTableOperationDisabled,
+		type TableOperationId
+	} from '$lib/utils/table-block';
 
 	const lowlight = createLowlight(all);
 
@@ -180,6 +186,145 @@
 		if (!editor || !editable) return;
 		insertTableAtBlock(editor, editor.state.selection.from);
 	}
+
+	// --- 表の操作バー（カーソルが表のセル内にあるときだけ表示） ---
+	type TableOp = { id: TableOperationId; label: string; paths: string[]; divider?: boolean };
+
+	type TableBarState = { top: number; left: number; rows: number; cols: number };
+
+	// Heroiconsの線画（stroke）を基準にした24x24のパス。表の帯＋矢印で追加系、帯＋×で削除系。
+	const tableOps: TableOp[] = [
+		{
+			id: 'addRowBefore',
+			label: '行を上に追加',
+			paths: ['M3.75 3.75h16.5', 'M12 20.25V9.75', 'M8.25 13.5 12 9.75l3.75 3.75']
+		},
+		{
+			id: 'addRowAfter',
+			label: '行を下に追加',
+			paths: ['M3.75 20.25h16.5', 'M12 3.75v10.5', 'M8.25 10.5 12 14.25l3.75-3.75']
+		},
+		{
+			id: 'addColumnBefore',
+			label: '列を左に追加',
+			paths: ['M3.75 3.75v16.5', 'M20.25 12H9.75', 'M13.5 8.25 9.75 12l3.75 3.75']
+		},
+		{
+			id: 'addColumnAfter',
+			label: '列を右に追加',
+			paths: ['M20.25 3.75v16.5', 'M3.75 12h10.5', 'M10.5 8.25 14.25 12l-3.75 3.75']
+		},
+		{
+			id: 'deleteRow',
+			label: '行を削除',
+			paths: ['M4.5 8.25h15v7.5h-15z', 'M9.75 10.75l4.5 4.5', 'M14.25 10.75l-4.5 4.5'],
+			divider: true
+		},
+		{
+			id: 'deleteColumn',
+			label: '列を削除',
+			paths: ['M8.25 4.5h7.5v15h-7.5z', 'M10.2 10.2l3.6 3.6', 'M13.8 10.2l-3.6 3.6']
+		},
+		{
+			id: 'deleteTable',
+			label: '表を削除',
+			paths: [
+				'M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0'
+			]
+		}
+	];
+
+	const TABLE_BAR_WIDTH = 244;
+	const TABLE_BAR_HEIGHT = 32;
+
+	let tableBar = $state<TableBarState | null>(null);
+
+	/** カーソル位置に対応するDOM上のtable要素を返す */
+	function tableElementAt(ed: Editor, pos: number): HTMLElement | null {
+		const at = ed.view.domAtPos(pos);
+		const node: Node | null = at.node;
+		const el =
+			node && node.nodeType === Node.TEXT_NODE
+				? (node.parentElement as HTMLElement | null)
+				: (node as HTMLElement | null);
+		return el?.closest('table') ?? null;
+	}
+
+	/** 表の中にカーソルがあるときだけ操作バーの位置と行列数を更新する */
+	function syncTableBar(ed: Editor) {
+		if (!editable || typeof window === 'undefined') {
+			tableBar = null;
+			return;
+		}
+		const info = activeTableInfo(ed);
+		if (!info) {
+			tableBar = null;
+			return;
+		}
+		const el = tableElementAt(ed, ed.state.selection.from);
+		if (!el) {
+			tableBar = null;
+			return;
+		}
+		const rect = el.getBoundingClientRect();
+		const above = rect.top - TABLE_BAR_HEIGHT - 6;
+		const below = rect.bottom + 6;
+		const top =
+			above >= 4 ? above : Math.max(4, Math.min(below, window.innerHeight - TABLE_BAR_HEIGHT - 4));
+		const maxLeft = Math.max(8, window.innerWidth - TABLE_BAR_WIDTH - 8);
+		tableBar = {
+			top,
+			left: Math.max(8, Math.min(rect.left, maxLeft)),
+			rows: info.rows,
+			cols: info.cols
+		};
+	}
+
+	function runTableOp(id: TableOperationId) {
+		if (!editor || !editable) return;
+		if (id === 'deleteTable') {
+			// 表を消しても空の段落が残るようにする（本文が空にならない）
+			deleteTableWithEmptyParagraph(editor);
+			syncTableBar(editor);
+			return;
+		}
+		const chain = editor.chain().focus();
+		switch (id) {
+			case 'addRowBefore':
+				chain.addRowBefore().run();
+				break;
+			case 'addRowAfter':
+				chain.addRowAfter().run();
+				break;
+			case 'addColumnBefore':
+				chain.addColumnBefore().run();
+				break;
+			case 'addColumnAfter':
+				chain.addColumnAfter().run();
+				break;
+			case 'deleteRow':
+				chain.deleteRow().run();
+				break;
+			case 'deleteColumn':
+				chain.deleteColumn().run();
+				break;
+		}
+		syncTableBar(editor);
+	}
+
+	// スクロール・リサイズでバーが表からずれないように追従させる
+	$effect(() => {
+		if (!tableBar || typeof window === 'undefined') return;
+		const reposition = () => {
+			if (editor) syncTableBar(editor);
+		};
+		window.addEventListener('scroll', reposition, true);
+		window.addEventListener('resize', reposition);
+		return () => {
+			window.removeEventListener('scroll', reposition, true);
+			window.removeEventListener('resize', reposition);
+		};
+	});
 
 	async function handleFileInputChange(e: Event) {
 		const input = e.target as HTMLInputElement;
@@ -762,9 +907,14 @@
 						return true;
 					}
 				},
+				// エディタから離れたら操作バーを消す（編集中の表にだけ出す）
+				onBlur() {
+					tableBar = null;
+				},
 				onSelectionUpdate: ({ editor: e }) => {
 					const { from, to } = e.state.selection;
 					hasSelection = from !== to && e.state.doc.textBetween(from, to, ' ').trim().length > 0;
+					syncTableBar(e);
 				},
 				onTransaction: ({ editor: e }) => {
 					// トランザクションのたびにサジェスト状態を更新
@@ -790,6 +940,7 @@
 					// Use Tiptap Markdown natively to export clean MD
 					const md = normalizeMarkdown(e.getMarkdown());
 					lastSyncedMarkdown = md;
+					syncTableBar(e);
 					// 親への通知はonchange経由のみ（contentは読み取り専用prop）
 
 					if (onchange) {
@@ -974,6 +1125,51 @@
 
 	<div bind:this={element} class="w-full"></div>
 
+	<!-- 表の操作バー: カーソルが表のセル内にあるときだけ描画する -->
+	{#if editable && tableBar}
+		<div
+			class="table-ops-bar border-base-300 bg-base-100 fixed z-[90] flex items-center gap-0.5 rounded-lg border px-1 py-0.5 shadow-md"
+			style="top: {tableBar.top}px; left: {tableBar.left}px;"
+			role="toolbar"
+			aria-label="表の操作"
+			data-testid="table-ops-bar"
+			data-rows={tableBar.rows}
+			data-cols={tableBar.cols}
+		>
+			{#each tableOps as op (op.id)}
+				{#if op.divider}
+					<span class="bg-base-300 mx-0.5 h-4 w-px" aria-hidden="true"></span>
+				{/if}
+				<button
+					type="button"
+					class="btn btn-ghost btn-xs h-7 w-7 p-0"
+					title={op.label}
+					aria-label={op.label}
+					data-table-op={op.id}
+					disabled={isTableOperationDisabled(op.id, tableBar)}
+					onmousedown={(e) => e.preventDefault()}
+					onclick={() => runTableOp(op.id)}
+				>
+					<svg
+						xmlns="http://www.w3.org/2000/svg"
+						class="h-4 w-4"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						stroke-width="1.6"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						{#each op.paths as d (d)}
+							<path {d} />
+						{/each}
+					</svg>
+				</button>
+			{/each}
+		</div>
+	{/if}
+
 	{#if showBlockMenu}
 		<div
 			class="block-menu border-base-300 bg-base-100 fixed z-[100] flex w-40 flex-col rounded-lg border py-1 shadow-lg"
@@ -1094,11 +1290,7 @@
 
 	{#if toastMessage}
 		<div class="toast toast-top toast-center z-[210]">
-			<div
-				class="alert py-2 text-sm {toastKind === 'error'
-					? 'alert-error'
-					: 'alert-success'}"
-			>
+			<div class="alert py-2 text-sm {toastKind === 'error' ? 'alert-error' : 'alert-success'}">
 				{toastMessage}
 			</div>
 		</div>
