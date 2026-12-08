@@ -56,6 +56,24 @@ self.addEventListener('activate', (event) => {
 			);
 		})
 	);
+	// 旧バージョンがキャッシュした認証系レスポンスを掃除する
+	event.waitUntil(
+		caches
+			.keys()
+			.then((names) => Promise.all(names.map((name) => caches.open(name))))
+			.then((cachesList) =>
+				Promise.all(
+					cachesList.map(async (cache) => {
+						const keys = await cache.keys();
+						await Promise.all(
+							keys
+								.filter((req) => new URL(req.url).pathname.startsWith('/api/auth/'))
+								.map((req) => cache.delete(req))
+						);
+					})
+				)
+			)
+	);
 	self.clients.claim();
 });
 
@@ -69,35 +87,27 @@ self.addEventListener('fetch', (event) => {
 	// 同オリジンのみ処理（外部CDN等はそのまま通す）
 	if (requestUrl.origin !== self.location.origin) return;
 
-	// ナビゲーション（ページHTML）: Network First → キャッシュフォールバック
+	// 認証まわりはSWで一切触らない（キャッシュされた「未ログイン」応答を返すと
+	// ログイン済みでもログイン画面へ飛ばされる＝PWAで毎回ログインになる原因）
+	if (requestUrl.pathname.startsWith('/api/auth/')) return;
+
+	// ナビゲーション（ページHTML）: ネットワークのみ。
+	// HTMLにはユーザーごとの認証状態が入るためキャッシュしない（古いHTMLや
+	// ログイン画面が返るとログアウトしたように見える）。オフライン時は簡易ページ。
 	if (request.mode === 'navigate') {
 		event.respondWith(
-			fetch(request)
-				.then((response) => {
-					if (response.status === 200) {
-						const responseToCache = response.clone();
-						caches.open(CACHE_NAME).then((cache) => cache.put(request, responseToCache));
-					}
-					return response;
-				})
-				.catch(async () => {
-					const cached = await caches.match(request);
-					if (cached) return cached;
-					// 未訪問ページはホーム（またはログイン）のキャッシュをフォールバック
-					const fallback = (await caches.match('/home')) || (await caches.match('/login'));
-					return (
-						fallback ||
-						new Response('Offline', {
-							status: 503,
-							statusText: 'Service Unavailable'
-						})
-					);
-				})
+			fetch(request).catch(
+				() =>
+					new Response(
+						'<!doctype html><meta charset="utf-8"><title>オフライン</title><p style="font-family:system-ui;padding:2rem">オフラインです。接続が戻ったら再読み込みしてください。</p>',
+						{ status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } }
+					)
+			)
 		);
 		return;
 	}
 
-	// APIリクエスト
+	// APIリクエスト（認証系は上で素通し済み）
 	if (requestUrl.pathname.startsWith('/api/')) {
 		// GETのみキャッシュ（Network First）
 		if (request.method === 'GET') {
