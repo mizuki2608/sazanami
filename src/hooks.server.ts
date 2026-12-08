@@ -1,6 +1,7 @@
 import { createAuth } from '$lib/server/auth';
 import { getSessionCached } from '$lib/server/auth-session';
 import { building } from '$app/environment';
+import { redirect } from '@sveltejs/kit';
 
 import type { Handle } from '@sveltejs/kit';
 
@@ -37,11 +38,30 @@ function securityHeaders(url: URL): Record<string, string> {
 	return headers;
 }
 
+/** 旧ホスト・workers.dev のエイリアス。（cookieはホスト単位なので、
+ *  別ホストでログインすると本体ホストにセッションが引き継がれず「毎回ログイン」になる。
+ *  そのため正規ホストへ308で寄せる。PWAをエイリアスから入れている場合もここで救済される。） */
+const ALIAS_HOSTS = new Set([
+	'sazanami-dev.214kaedesato.workers.dev',
+	'sazanami.214kaedesato.workers.dev',
+	'dev.sznm.f5.si',
+	'app.sznm.f5.si'
+]);
+
 export const handle: Handle = async ({ event, resolve }) => {
 	// During build/analysis, environment variables are unavailable.
 	// Defer auth initialization to runtime.
 	if (building) {
 		return resolve(event);
+	}
+
+	// エイリアスホストは正規ホストへ寄せる（セッションcookieのホスト不一致対策）
+	const canonical = (event.platform?.env as Record<string, string> | undefined)?.BETTER_AUTH_URL;
+	if (canonical && ALIAS_HOSTS.has(event.url.host)) {
+		const target = new URL(canonical);
+		if (target.host !== event.url.host) {
+			throw redirect(308, target.origin + event.url.pathname + event.url.search);
+		}
 	}
 
 	const pathname = event.url.pathname;
