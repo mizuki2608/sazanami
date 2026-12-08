@@ -3,6 +3,8 @@
 	"name": "sazanami",
 	"main": ".svelte-kit/cloudflare/_worker.js",
 	"compatibility_date": "2025-05-12",
+	// Turso(ap-northeast-1)に近い場所でWorkerを実行する（DB往復の遅延を削る）
+	"placement": { "mode": "smart" },
 	"compatibility_flags": ["nodejs_compat"],
 	"vars": {
 		"STORAGE_DRIVER": "r2",
@@ -25,6 +27,7 @@
 	},
 	"env": {
 		"dev": {
+			"placement": { "mode": "smart" },
 			"name": "sazanami-dev",
 			"ai": {
 				"binding": "AI"
