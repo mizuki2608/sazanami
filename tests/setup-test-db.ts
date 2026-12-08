@@ -236,10 +236,28 @@ export async function createTables() {
 			FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE CASCADE
 		);
 	`);
+	await client.execute(`
+		CREATE TABLE link_previews (
+			id TEXT PRIMARY KEY NOT NULL,
+			user_id TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT,
+			description TEXT,
+			image_url TEXT,
+			site_name TEXT,
+			fetched_at INTEGER NOT NULL,
+			FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE CASCADE
+		);
+	`);
+	await client.execute(
+		`CREATE UNIQUE INDEX link_previews_user_url_unique ON link_previews (user_id, url);`
+	);
+	await client.execute(`CREATE INDEX link_previews_fetched_idx ON link_previews (fetched_at);`);
 }
 
 // Function to drop tables for test cleanup
 export async function dropTables() {
+	await client.execute(`DROP TABLE IF EXISTS link_previews;`);
 	await client.execute(`DROP TABLE IF EXISTS api_tokens;`);
 	await client.execute(`DROP TABLE IF EXISTS user_settings;`);
 	await client.execute(`DROP TABLE IF EXISTS themes;`);
