@@ -246,6 +246,35 @@ export const apiTokens = sqliteTable(
 	(table) => [uniqueIndex('api_tokens_hash_unique').on(table.tokenHash)]
 );
 
+// LINK PREVIEWS テーブル（WebブックマークのOGPキャッシュ）
+// 同じURLを貼り付けるたびに相手サイトへ取りに行かないよう、取得結果を24時間キャッシュする。
+// 本文（notes.content）には保存せず、表示用のメタ情報だけをここに持つ。
+// url を主キーにすると別ユーザーの閲覧履歴が混ざる（誰がどのURLを見たか）ため、
+// (user_id, url) を一意にしてユーザーごとにキャッシュする。
+export const linkPreviews = sqliteTable(
+	'link_previews',
+	{
+		id: text('id')
+			.notNull()
+			.primaryKey()
+			.$defaultFn(() => ulid()),
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		// 正規化済みURL（new URL().toString()）
+		url: text('url').notNull(),
+		title: text('title'),
+		description: text('description'),
+		imageUrl: text('image_url'),
+		siteName: text('site_name'),
+		fetchedAt: integer('fetched_at', { mode: 'timestamp_ms' }).notNull()
+	},
+	(table) => [
+		uniqueIndex('link_previews_user_url_unique').on(table.userId, table.url),
+		index('link_previews_fetched_idx').on(table.fetchedAt)
+	]
+);
+
 // NOTE EMBEDDINGS テーブル（意味検索用のベクトル）
 // Turso ネイティブのベクトル列（FLOAT32）に bge-m3（1024次元）の埋め込みを保存する。
 // ベクトルは JSON 文字列として受け渡し、Turso 側で FLOAT32(1024) にキャストする。

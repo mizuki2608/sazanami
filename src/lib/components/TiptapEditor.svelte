@@ -16,12 +16,20 @@
 	import { WikiLinkMark } from './extensions/WikiLinkMark';
 	import { NoteEmbedNode } from './extensions/NoteEmbedNode';
 	import { YoutubeNode, isYoutubeUrl } from './extensions/YoutubeNode';
+	import { BookmarkNode } from './extensions/BookmarkNode';
 	import { Markdown } from '@tiptap/markdown';
 	import type { Node as PMNode } from '@tiptap/pm/model';
 	import DragHandle from '@tiptap/extension-drag-handle';
 	import { goto } from '$app/navigation';
 	import { toAvifOrOriginal } from '$lib/utils/image-convert';
 	import { fetchLinkTitle } from '$lib/utils/link-title';
+	import { fetchLinkPreview } from '$lib/utils/link-preview';
+	import {
+		insertBookmarkCardAtSelection,
+		normalizeBookmarkBlocks,
+		replaceBlockWithBookmarkCard,
+		setBookmarkTitle
+	} from '$lib/utils/bookmark-block';
 	import {
 		activeTableInfo,
 		deleteTableWithEmptyParagraph,
@@ -76,6 +84,18 @@
 	let toastMessage = $state('');
 	let toastKind = $state<'success' | 'error'>('success');
 	let toastTimer: ReturnType<typeof setTimeout>;
+
+	// 貼り付けたURLの横に出す「ブックマークカードにする」チップ
+	let bookmarkChip = $state<{
+		x: number;
+		y: number;
+		url: string;
+		title: string;
+		from: number;
+		to: number;
+	} | null>(null);
+	let bookmarkChipShownAt = 0;
+	let bookmarkChipTimer: ReturnType<typeof setTimeout>;
 
 	function normalizeMarkdown(markdown: string) {
 		return markdown
@@ -442,21 +462,91 @@
 			.replace(/'/g, '&#39;');
 	}
 
+	/** カーソル位置のリンクURLをカードにする（チップのボタンから呼ぶ） */
+	function convertChipToCard() {
+		const chip = bookmarkChip;
+		const ed = editor;
+		bookmarkChip = null;
+		clearTimeout(bookmarkChipTimer);
+		if (!chip || !ed) return;
+
+		const maxPos = ed.state.doc.content.size;
+		const inside = Math.min(Math.max(chip.from + 1, 0), maxPos);
+		const resolvedPos = ed.state.doc.resolve(inside);
+		let depth = resolvedPos.depth;
+		while (depth > 0 && resolvedPos.node(depth).type.name !== 'paragraph') depth -= 1;
+		if (resolvedPos.node(depth).type.name !== 'paragraph') return;
+
+		replaceBlockWithBookmarkCard(ed, resolvedPos.before(depth), chip.url, chip.title);
+	}
+
+	/** 貼り付けたURLの横に出す「カードにする」チップ */
+	function showBookmarkChip(from: number, to: number, url: string, title: string) {
+		const ed = editor;
+		if (!ed) return;
+		let coords: { left: number; bottom: number; top: number } | null = null;
+		try {
+			coords = ed.view.coordsAtPos(Math.min(to, ed.state.doc.content.size));
+		} catch {
+			coords = null;
+		}
+		if (!coords) return;
+		const below = coords.bottom + 6;
+		// 画面下にはみ出す場合は上に出す
+		const y = below > window.innerHeight - 48 ? Math.max(8, coords.top - 40) : below;
+		const x = Math.min(Math.max(8, coords.left), Math.max(8, window.innerWidth - 220));
+		bookmarkChip = { x, y, url, title, from, to };
+		bookmarkChipShownAt = Date.now();
+		clearTimeout(bookmarkChipTimer);
+		bookmarkChipTimer = setTimeout(() => (bookmarkChip = null), 10_000);
+	}
+
+	/** 空の段落に貼ったURLをカードとして挿入し、タイトルが取れたら反映する */
+	async function insertBookmarkCard(url: string) {
+		const ed = editor;
+		if (!ed) return;
+
+		insertBookmarkCardAtSelection(ed, url);
+
+		const preview = await fetchLinkPreview(url);
+		if (!preview?.title || editor !== ed) return;
+
+		// 取得待ちの間にユーザーが編集していたら触らない（同じURLのカードが残っている時だけ）
+		setBookmarkTitle(ed, url, preview.title);
+	}
+
 	/**
-	 * URLを貼った時にページタイトルを取得して [タイトル](URL) に差し替える。
-	 * 先に素のURLテキストを挿入しておくので、取得できなければそのまま（既存挙動を壊さない）。
-	 * 取得結果は fetchLinkTitle 側でキャッシュされる。
+	 * URLを貼った時の処理。
+	 * - 空の段落に貼った（＝URL単独行になる）→ ブックマークカード
+	 * - 文中に貼った → 従来どおり [タイトル](URL) に差し替え、横に「カードにする」チップを出す
+	 * 取得できなければ素のURL／URLテキストのまま（既存挙動を壊さない）。
+	 * 取得結果は fetchLinkTitle / fetchLinkPreview 側でキャッシュされる。
 	 */
 	async function insertUrlWithTitle(url: string) {
 		const ed = editor;
 		if (!ed) return;
+
+		const anchorBlock = ed.state.selection.$from.parent;
+		if (anchorBlock.type.name === 'paragraph' && anchorBlock.content.size === 0) {
+			void insertBookmarkCard(url);
+			return;
+		}
+
 		const insertAt = ed.state.selection.from;
+		// 段落以外（リスト項目・見出し等）ではカードにできないのでチップも出さない
+		const canCardify = anchorBlock.type.name === 'paragraph';
 
 		// 取得を待たずにURLを挿入する（失敗時＝URLテキストのまま、が既定の挙動）
 		ed.chain().focus().insertContent(`${url} `).run();
 
 		const title = await fetchLinkTitle(url);
-		if (!title || editor !== ed) return;
+		if (editor !== ed) return;
+
+		if (!title) {
+			// タイトルが取れなくてもカードにはできる（素のURL範囲を対象にチップを出す）
+			if (canCardify) showBookmarkChip(insertAt, insertAt + url.length, url, '');
+			return;
+		}
 
 		// 取得待ちの間にユーザーが編集していたら触らない（同じ位置にURLが残っている時だけ差し替え）
 		const { doc } = ed.state;
@@ -471,6 +561,8 @@
 				`<a href="${escapeHtml(url)}">${escapeHtml(title)}</a>`
 			)
 			.run();
+
+		showBookmarkChip(insertAt, insertAt + title.length, url, title);
 	}
 
 	/** 短い通知を4秒表示する */
@@ -762,6 +854,7 @@
 				WikiLinkMark,
 				NoteEmbedNode,
 				YoutubeNode,
+				BookmarkNode,
 				Markdown
 			];
 
@@ -937,6 +1030,11 @@
 					}
 				},
 				onUpdate: ({ editor: e }) => {
+					// 貼り付けた直後以外の編集でチップを引っ込める
+					if (bookmarkChip && Date.now() - bookmarkChipShownAt > 400) {
+						bookmarkChip = null;
+						clearTimeout(bookmarkChipTimer);
+					}
 					// Use Tiptap Markdown natively to export clean MD
 					const md = normalizeMarkdown(e.getMarkdown());
 					lastSyncedMarkdown = md;
@@ -956,9 +1054,11 @@
 				w.__sznmEditors = [...(w.__sznmEditors ?? []), editor];
 				w.__sznmEditor = editor;
 			}
-			lastSyncedMarkdown = normalizeMarkdown(editor.getMarkdown());
 			// 既存メモにURLだけ書かれている場合は埋め込みノードに変換する
 			normalizeYoutubeBlocks(editor);
+			// リンクだけの段落はブックマークカードとして表示する（保存内容は変えない）
+			normalizeBookmarkBlocks(editor);
+			lastSyncedMarkdown = normalizeMarkdown(editor.getMarkdown());
 		} catch (error) {
 			console.error('Editor init error:', error);
 			alert('エディタの読み込みに失敗しました: ' + (error as Error).message);
@@ -979,6 +1079,7 @@
 		}
 		clearTimeout(debounceTimer);
 		clearTimeout(toastTimer);
+		clearTimeout(bookmarkChipTimer);
 	});
 
 	$effect(() => {
@@ -1000,6 +1101,7 @@
 				lastSyncedMarkdown = normalizedIncoming;
 				editor.commands.setContent(normalizedIncoming, { contentType: 'markdown' });
 				normalizeYoutubeBlocks(editor);
+				normalizeBookmarkBlocks(editor);
 				setTimeout(() => {
 					isUpdatingInternal = false;
 				}, 10);
@@ -1013,6 +1115,10 @@
 		if (showExtractDialog && e.key === 'Escape') {
 			e.preventDefault();
 			closeExtractDialog();
+		}
+		if (bookmarkChip && e.key === 'Escape') {
+			bookmarkChip = null;
+			clearTimeout(bookmarkChipTimer);
 		}
 	}}
 />
@@ -1124,6 +1230,41 @@
 	{/if}
 
 	<div bind:this={element} class="w-full"></div>
+
+	<!-- 貼り付けたURLの横に出す「ブックマークカードにする」チップ -->
+	{#if editable && bookmarkChip}
+		<div
+			class="bookmark-chip border-base-300 bg-base-100 fixed z-[95] flex items-center gap-1 rounded-lg border px-1.5 py-1 shadow-md"
+			style="top: {bookmarkChip.y}px; left: {bookmarkChip.x}px;"
+			data-testid="bookmark-chip"
+		>
+			<button
+				type="button"
+				class="btn btn-ghost btn-xs gap-1"
+				title="ブックマークとして貼り付ける"
+				aria-label="ブックマークとして貼り付ける"
+				onmousedown={(e) => e.preventDefault()}
+				onclick={convertChipToCard}
+			>
+				<svg
+					xmlns="http://www.w3.org/2000/svg"
+					class="h-3.5 w-3.5"
+					fill="none"
+					viewBox="0 0 24 24"
+					stroke="currentColor"
+					aria-hidden="true"
+				>
+					<path
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						stroke-width="2"
+						d="M6 4h12a1 1 0 011 1v15l-7-4-7 4V5a1 1 0 011-1z"
+					/>
+				</svg>
+				<span class="text-xs">カードにする</span>
+			</button>
+		</div>
+	{/if}
 
 	<!-- 表の操作バー: カーソルが表のセル内にあるときだけ描画する -->
 	{#if editable && tableBar}

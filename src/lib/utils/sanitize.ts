@@ -109,6 +109,9 @@ export function sanitizeHtml(html: string): string {
 			'data-wiki-link',
 			'data-type',
 			'data-checked',
+			// ブックマークカード（OGP）。data-* は下の条件でも通るが、意図を明示しておく
+			'data-bookmark-card',
+			'aria-hidden',
 			// 表（GFMパイプテーブル）の属性。ここに無いと colspan/rowspan/align が静かに消える
 			'colspan',
 			'rowspan',

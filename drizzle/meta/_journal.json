@@ -120,6 +120,13 @@
       "when": 1796692089811,
       "tag": "0016_giant_firestar",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796696964571,
+      "tag": "0017_yielding_justice",
+      "breakpoints": true
     }
   ]
 }

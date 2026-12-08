@@ -3,6 +3,7 @@ import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js/lib/common';
 import { renderWikiLinks } from '$lib/utils/note-utils';
 import { protectNoteEmbeds, restoreNoteEmbeds } from '$lib/utils/note-embeds';
+import { isBookmarkableUrl, renderBookmarkCardHtml } from '$lib/utils/bookmark-card';
 import { sanitizeHtml } from '$lib/utils/sanitize';
 
 export const customMarked = new Marked(
@@ -15,7 +16,55 @@ export const customMarked = new Marked(
 	})
 );
 
+/** インライントークン（markedの型が緩いので必要な分だけ） */
+type InlineToken = {
+	type?: string;
+	text?: string;
+	href?: string;
+	tokens?: InlineToken[];
+};
+
+/** インライントークンから装飾を落とした素のテキストを取り出す */
+function inlinePlainText(tokens: InlineToken[] | undefined): string {
+	if (!tokens || tokens.length === 0) return '';
+	return tokens
+		.map((token) => {
+			if (token.type === 'br') return ' ';
+			if (Array.isArray(token.tokens) && token.tokens.length > 0) {
+				return inlinePlainText(token.tokens);
+			}
+			return token.text ?? '';
+		})
+		.join('');
+}
+
+/**
+ * 段落がリンク1つだけかを見る。
+ * 「URLが単独段落のリンクならカード表示」＝本文に専用記法を増やさないための判定。
+ * 文中に混ざっているリンク（前後にテキストがある段落）はカードにしない。
+ */
+function standaloneLinkOf(token: Tokens.Paragraph): { url: string; title: string } | null {
+	const tokens = (token.tokens ?? []) as InlineToken[];
+	if (tokens.length !== 1) return null;
+	const link = tokens[0];
+	if (link.type !== 'link' || !link.href) return null;
+	if (!isBookmarkableUrl(link.href)) return null;
+	return { url: link.href, title: inlinePlainText(link.tokens).trim() };
+}
+
 export const renderer = {
+	/**
+	 * 単独段落のリンクはブックマークカードにする（本文の保存内容は変えない）。
+	 * 文中に埋もれているリンクは通常の <a> のまま。
+	 */
+	paragraph(this: Renderer, token: Tokens.Paragraph) {
+		const link = standaloneLinkOf(token);
+		if (link) {
+			const card = renderBookmarkCardHtml({ url: link.url, title: link.title });
+			if (card) return `${card}\n`;
+		}
+		return `<p>${this.parser.parseInline(token.tokens)}</p>\n`;
+	},
 	/**
 	 * 画像は遅延読み込みにする。
 	 * 一覧ページはカードが多いので、画面外の画像（外部URLの死んだリンクを含む）を

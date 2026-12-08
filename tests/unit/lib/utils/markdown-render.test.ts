@@ -19,7 +19,8 @@ describe('renderNoteHtml', () => {
 	});
 
 	it('renders links', () => {
-		const { html } = renderNoteHtml('[リンク](https://example.com)');
+		// 文中のリンクは通常の <a>（単独段落のリンクはブックマークカードになる）
+		const { html } = renderNoteHtml('これは [リンク](https://example.com) です');
 		expect(html).toContain('<a href="https://example.com">リンク</a>');
 	});
 
