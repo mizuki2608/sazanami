@@ -70,6 +70,8 @@ export const tags = sqliteTable('tags', {
 		.primaryKey()
 		.$defaultFn(() => ulid()), // ULIDなどを想定
 	name: text('name').notNull().unique(), // タグの名前 (ユニーク制約)
+	// Boxのタグ絞り込みに出すタグをユーザーが選ぶためのピン留め
+	isPinned: integer('is_pinned', { mode: 'boolean' }).notNull().default(false),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
 });
 // インデックスはdrizzle-kitのgenerateで自動生成されることを期待

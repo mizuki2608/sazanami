@@ -18,16 +18,25 @@ export const load: PageServerLoad = async ({ request }) => {
 	const broadcast = await getBroadcastMode(sessionData.user.id);
 
 	// 自分のノートに付いているタグだけを、件数つきで返す
+	// ピン留め済みを先頭に、その中は件数降順（Boxのタグ絞り込みに出る順と揃える）
 	const tagRows = await db
-		.select({ name: tags.name, count: sql<number>`COUNT(DISTINCT ${noteTags.noteId})` })
+		.select({
+			name: tags.name,
+			count: sql<number>`COUNT(DISTINCT ${noteTags.noteId})`,
+			pinned: tags.isPinned
+		})
 		.from(tags)
 		.innerJoin(noteTags, eq(noteTags.tagId, tags.id))
 		.innerJoin(notes, eq(noteTags.noteId, notes.id))
 		.where(and(eq(notes.userId, sessionData.user.id), ...publicOnly(broadcast)))
-		.groupBy(tags.id, tags.name)
-		.orderBy(desc(sql`COUNT(DISTINCT ${noteTags.noteId})`), tags.name);
+		.groupBy(tags.id, tags.name, tags.isPinned)
+		.orderBy(desc(tags.isPinned), desc(sql`COUNT(DISTINCT ${noteTags.noteId})`), tags.name);
 
 	return {
-		tags: tagRows.map((row) => ({ name: row.name, count: Number(row.count) }))
+		tags: tagRows.map((row) => ({
+			name: row.name,
+			count: Number(row.count),
+			pinned: Boolean(row.pinned)
+		}))
 	};
 };

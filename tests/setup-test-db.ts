@@ -151,7 +151,8 @@ export async function createTables() {
 		CREATE TABLE tags (
 			id TEXT PRIMARY KEY NOT NULL,
 			name TEXT NOT NULL,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			is_pinned INTEGER NOT NULL DEFAULT 0
 		);
 	`);
 	await client.execute(`CREATE UNIQUE INDEX tags_name_unique ON tags (name);`);
