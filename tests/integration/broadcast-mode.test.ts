@@ -575,8 +575,10 @@ describe('配信モード（一覧・サジェスト・埋め込み）', () => {
 		publicTagId = ulid();
 		privateTagId = ulid();
 		await db.insert(tags).values([
-			{ id: publicTagId, name: publicTagName, createdAt: new Date() },
-			{ id: privateTagId, name: privateTagName, createdAt: new Date() }
+			// Boxのタグ絞り込みはピン留めしたタグだけを出すので、両方ピン留めして
+			// 「配信モードで非公開タグが消える」ことを検証できるようにする
+			{ id: publicTagId, name: publicTagName, isPinned: true, createdAt: new Date() },
+			{ id: privateTagId, name: privateTagName, isPinned: true, createdAt: new Date() }
 		]);
 		await db.insert(noteTags).values([
 			{ noteId: publicBoxId, tagId: publicTagId },

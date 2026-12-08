@@ -41,11 +41,13 @@ export const load: PageServerLoad = async ({ request, url }) => {
 			.orderBy(...noteListOrderBy(sort))
 			.limit(PAGE_SIZE),
 		db
+			// タグ絞り込みの候補は、タグ一覧ページでピン留めしたものだけを出す
+			//（全タグを並べると件数が増えたときに選びにくいため）
 			.selectDistinct({ name: tags.name })
 			.from(tags)
 			.innerJoin(noteTags, eq(tags.id, noteTags.tagId))
 			.innerJoin(notes, eq(noteTags.noteId, notes.id))
-			.where(and(eq(notes.userId, userId), ...publicOnly(broadcast)))
+			.where(and(eq(notes.userId, userId), eq(tags.isPinned, true), ...publicOnly(broadcast)))
 	]);
 
 	// 総件数（「60件 / 全1,856件」の表示と、もっと読み込むかの判定に使う）

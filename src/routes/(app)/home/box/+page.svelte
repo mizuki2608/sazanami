@@ -10,6 +10,8 @@
 	import { ulid } from 'ulid';
 
 	let selectedTags: string[] = [];
+	// 公開範囲フィルター（すべて / 公開のみ / 非公開のみ）
+	let visibilityFilter: 'all' | 'public' | 'private' = 'all';
 	let filteredNotes: Note[] = [];
 	// 初期値はサーバーが返した並び順（閲覧日ソートはページングの都合でサーバー側で並べる）
 	let sortKey: SortKey = (($page.data.sort as SortKey | undefined) ?? 'updatedAt_desc') as SortKey;
@@ -34,7 +36,11 @@
 		const filtered = notesStore.filter((note: Note) => {
 			const matchesTags =
 				selectedTags.length === 0 || selectedTags.every((tag) => note.tags?.includes(tag));
-			return matchesTags;
+			// 公開範囲フィルター（isPublic は一覧のselectに含まれている）
+			const matchesVisibility =
+				visibilityFilter === 'all' ||
+				(visibilityFilter === 'public' ? note.isPublic : !note.isPublic);
+			return matchesTags && matchesVisibility;
 		});
 		filteredNotes = sortNotes(filtered, sortKey);
 	}
@@ -155,7 +161,35 @@
 		<div class="flex-1">
 			<TagFilter {allTags} on:filter={handleTagSelect} />
 		</div>
-		<div class="shrink-0">
+		<div class="flex shrink-0 items-center gap-2">
+			<div class="join" role="group" aria-label="公開範囲で絞り込み">
+				<button
+					class="btn btn-sm join-item"
+					class:btn-active={visibilityFilter === 'all'}
+					aria-pressed={visibilityFilter === 'all'}
+					onclick={() => (visibilityFilter = 'all')}
+				>
+					すべて
+				</button>
+				<button
+					class="btn btn-sm join-item"
+					class:btn-active={visibilityFilter === 'public'}
+					aria-pressed={visibilityFilter === 'public'}
+					title="公開ノートだけを表示"
+					onclick={() => (visibilityFilter = 'public')}
+				>
+					公開
+				</button>
+				<button
+					class="btn btn-sm join-item"
+					class:btn-active={visibilityFilter === 'private'}
+					aria-pressed={visibilityFilter === 'private'}
+					title="非公開ノートだけを表示"
+					onclick={() => (visibilityFilter = 'private')}
+				>
+					非公開
+				</button>
+			</div>
 			<SortSelector bind:value={sortKey} on:sort={handleSort} />
 		</div>
 	</div>
