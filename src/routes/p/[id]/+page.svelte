@@ -18,14 +18,26 @@
 </script>
 
 <svelte:head>
-	<title>{data.note.title || '無題のノート'} - {data.author.name} - Sazanami</title>
-	{#if data.excerpt}
-		<meta name="description" content={data.excerpt} />
+	<title>{data.ogp.title} - {data.author.name} - Sazanami</title>
+	<meta name="description" content={data.ogp.description} />
+
+	<!-- OGP: SNSでカード表示させるためのメタ情報（公開ノートのみ到達できる） -->
+	<meta property="og:type" content={data.ogp.type} />
+	<meta property="og:site_name" content={data.ogp.siteName} />
+	<meta property="og:title" content={data.ogp.title} />
+	<meta property="og:description" content={data.ogp.description} />
+	<meta property="og:url" content={data.ogp.url} />
+	<meta property="og:image" content={data.ogp.image} />
+	<meta property="og:image:alt" content={data.ogp.imageAlt} />
+	{#if data.ogp.imageWidth && data.ogp.imageHeight}
+		<meta property="og:image:width" content={String(data.ogp.imageWidth)} />
+		<meta property="og:image:height" content={String(data.ogp.imageHeight)} />
 	{/if}
-	<meta property="og:title" content={data.note.title || '無題のノート'} />
-	{#if data.excerpt}
-		<meta property="og:description" content={data.excerpt} />
-	{/if}
+
+	<meta name="twitter:card" content={data.ogp.twitterCard} />
+	<meta name="twitter:title" content={data.ogp.title} />
+	<meta name="twitter:description" content={data.ogp.description} />
+	<meta name="twitter:image" content={data.ogp.image} />
 </svelte:head>
 
 <article>

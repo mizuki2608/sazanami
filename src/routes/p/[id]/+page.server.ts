@@ -3,31 +3,19 @@ import type { PageServerLoad } from './$types';
 import { db } from '$lib/server/db/connection';
 import { notes, user, userSettings } from '$lib/server/db/schema';
 import { and, eq } from 'drizzle-orm';
+import {
+	buildNoteOgTitle,
+	buildOgDescription,
+	buildOgImageUrl,
+	extractFirstImage,
+	OGP_DEFAULT_IMAGE,
+	OGP_DEFAULT_IMAGE_HEIGHT,
+	OGP_DEFAULT_IMAGE_WIDTH,
+	OGP_SITE_NAME,
+	twitterCardFor
+} from '$lib/utils/ogp';
 
-/**
- * Markdownをプレーンテキストに落として要約（meta description用）を作る。
- * 本文そのものは表示側でレンダリングする。
- */
-function toPlainText(markdown: string | null, maxLength = 120): string {
-	if (!markdown) return '';
-
-	const text = markdown
-		.replace(/```[\s\S]*?```/g, ' ')
-		.replace(/!\[\[([^\]]*)\]\]/g, '$1')
-		.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-		.replace(/\[\[([^\]|]+)(\|[^\]]+)?\]\]/g, '$1')
-		.replace(/<[^>]+>/g, ' ')
-		.replace(/^[ \t]*(#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, '')
-		.replace(/[*_~`]/g, '')
-		.replace(/&nbsp;/g, ' ')
-		.replace(/\s+/g, ' ')
-		.trim();
-
-	return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
-}
-
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, url }) => {
 	// 公開条件: is_public=true かつ status='box' のノートだけを返す。
 	// 条件に合わない場合は「存在しない」のと同じ404にして、非公開ノートの存在を漏らさない。
 	const note = await db
@@ -53,11 +41,19 @@ export const load: PageServerLoad = async ({ params }) => {
 		throw error(404, { message: 'Note not found' });
 	}
 
+	const content = note.content ?? '';
+	// og:image は本文の先頭画像。無ければ既定画像。
+	// URLはBETTER_AUTH_URLではなく、実際にアクセスされた origin から組む
+	// （プレビューURL・別ドメインでもカードが壊れないように）。
+	const imageUrl = extractFirstImage(content);
+	const description = buildOgDescription(content);
+	const title = buildNoteOgTitle(note.title, content);
+
 	return {
 		note: {
 			id: note.id,
 			title: note.title,
-			content: note.content ?? '',
+			content,
 			createdAt: note.createdAt,
 			updatedAt: note.updatedAt
 		},
@@ -68,6 +64,21 @@ export const load: PageServerLoad = async ({ params }) => {
 			image: note.authorImage,
 			bio: note.authorBio
 		},
-		excerpt: toPlainText(note.content)
+		excerpt: description,
+		ogp: {
+			type: 'article',
+			siteName: OGP_SITE_NAME,
+			title,
+			description,
+			url: `${url.origin}/p/${note.id}`,
+			image: buildOgImageUrl(url.origin, imageUrl),
+			imageAlt: title,
+			hasImage: Boolean(imageUrl),
+			twitterCard: twitterCardFor(imageUrl),
+			// 既定画像のときだけ寸法を伝える（本文画像の実寸は分からないため）
+			imageWidth: imageUrl ? null : OGP_DEFAULT_IMAGE_WIDTH,
+			imageHeight: imageUrl ? null : OGP_DEFAULT_IMAGE_HEIGHT,
+			defaultImagePath: OGP_DEFAULT_IMAGE
+		}
 	};
 };

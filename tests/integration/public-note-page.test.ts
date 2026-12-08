@@ -14,6 +14,16 @@ import { load } from '../../src/routes/p/[id]/+page.server';
 
 type PublicNoteData = {
 	note: { id: string; title: string | null; content: string };
+	ogp: {
+		type: string;
+		siteName: string;
+		title: string;
+		description: string;
+		url: string;
+		image: string;
+		hasImage: boolean;
+		twitterCard: string;
+	};
 	author: {
 		id: string;
 		name: string | null;
@@ -24,8 +34,13 @@ type PublicNoteData = {
 	excerpt: string;
 };
 
+const ORIGIN = 'https://sazanami.example';
+
 const loadPage = (id: string) =>
-	load({ params: { id } } as unknown as Parameters<typeof load>[0]) as Promise<PublicNoteData>;
+	load({
+		params: { id },
+		url: new URL(`${ORIGIN}/p/${id}`)
+	} as unknown as Parameters<typeof load>[0]) as Promise<PublicNoteData>;
 
 describe('/p/[id] 公開ノートページ', () => {
 	let userId: string;
@@ -104,6 +119,19 @@ describe('/p/[id] 公開ノートページ', () => {
 		expect(data.author.name).toBe('Public Author');
 		expect(data.author.image).toBe('https://example.com/avatar.png');
 		expect(data.excerpt).toBe('見出し 公開本文です。');
+	});
+
+	it('OGP用の絶対URLと既定画像を返す', async () => {
+		const data = await loadPage(publicBoxNoteId);
+
+		expect(data.ogp.type).toBe('article');
+		expect(data.ogp.siteName).toBe('Sazanami');
+		expect(data.ogp.title).toBe('公開ノート');
+		expect(data.ogp.description).toBe('見出し 公開本文です。');
+		expect(data.ogp.url).toBe(`${ORIGIN}/p/${publicBoxNoteId}`);
+		expect(data.ogp.hasImage).toBe(false);
+		expect(data.ogp.image).toBe(`${ORIGIN}/ogp-default.png`);
+		expect(data.ogp.twitterCard).toBe('summary');
 	});
 
 	it('公開設定でも status=inbox は404', async () => {
