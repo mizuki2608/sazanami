@@ -276,12 +276,13 @@ export const linkPreviews = sqliteTable(
 );
 
 // NOTE EMBEDDINGS テーブル（意味検索用のベクトル）
-// Turso ネイティブのベクトル列（FLOAT32）に bge-m3（1024次元）の埋め込みを保存する。
-// ベクトルは JSON 文字列として受け渡し、Turso 側で FLOAT32(1024) にキャストする。
+// Turso ネイティブのベクトル列（FLOAT32）に qwen3-embedding-8b（4096次元）の埋め込みを保存する。
+// ベクトルは JSON 文字列として受け渡し、Turso 側で FLOAT32(4096) にキャストする。
 // インデックス（libsql_vector_idx）はマイグレーションSQLで手動作成する。
+// 次元は src/lib/server/embedding-text.ts の EMBEDDING_DIM と一致させること。
 const float32Vector = customType<{ data: string; driverData: string }>({
 	dataType() {
-		return 'FLOAT32(1024)';
+		return 'FLOAT32(4096)';
 	}
 });
 
@@ -290,7 +291,7 @@ export const noteEmbeddings = sqliteTable('note_embeddings', {
 		.notNull()
 		.primaryKey()
 		.references(() => notes.id, { onDelete: 'cascade' }),
-	// 埋め込みを生成したモデル（例: @cf/baai/bge-m3）。乗り換え時の再埋め込み判定に使う
+	// 埋め込みを生成したモデル（例: qwen/qwen3-embedding-8b）。乗り換え時の再埋め込み判定に使う
 	model: text('model').notNull(),
 	// 埋め込み対象テキストの SHA-256（内容が変わっていなければ再計算しない）
 	contentHash: text('content_hash').notNull(),

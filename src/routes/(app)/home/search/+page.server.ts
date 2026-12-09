@@ -5,7 +5,7 @@ import { notes, noteTags, tags } from '$lib/server/db/schema';
 import { noteListSelect, listTotalCount } from '$lib/server/db/note-list';
 import { and, eq, desc, sql, like, or, inArray, type SQL } from 'drizzle-orm';
 import { getSessionCached } from '$lib/server/auth-session';
-import { semanticSearch } from '$lib/server/embeddings';
+import { isEmbeddingConfigured, semanticSearch } from '$lib/server/embeddings';
 import { getBroadcastMode, publicNoteCondition } from '$lib/server/broadcast-mode';
 export const load: PageServerLoad = async ({ request, url, platform }) => {
 	const sessionData = await getSessionCached(request.headers);
@@ -24,9 +24,8 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 	const offset = (page - 1) * limit;
 
 	// 意味検索（埋め込みが使える環境のみ）。ページングはせず上位N件を返す。
-	const ai = platform?.env?.AI;
-	if (q && mode === 'semantic' && ai) {
-		const hits = await semanticSearch(ai, sessionData.user.id, q, 30);
+	if (q && mode === 'semantic' && isEmbeddingConfigured(platform?.env)) {
+		const hits = await semanticSearch(platform?.env, sessionData.user.id, q, 30);
 		if (hits.length === 0) {
 			return {
 				q,
@@ -121,7 +120,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 	return {
 		q,
 		mode,
-		semanticAvailable: Boolean(platform?.env?.AI),
+		semanticAvailable: isEmbeddingConfigured(platform?.env),
 		notes: notesWithTags,
 		pagination: {
 			page,
