@@ -5,7 +5,7 @@ import { updateNoteLinks } from '$lib/server/db';
 import { generateSlug } from '$lib/utils/slug';
 import { ulid } from 'ulid';
 import type { Actions, PageServerLoad } from './$types';
-import { scheduleNoteNotification } from '$lib/server/notify-webhook';
+import { resolveNotificationKind, scheduleNoteNotification } from '$lib/server/notify-webhook';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) {
@@ -70,12 +70,13 @@ export const actions: Actions = {
 
 			await updateNoteLinks(noteId, content, locals.user.id);
 
-			// 公開状態で作成された時だけ Discord へ通知する（JS無効時のフォーム経路）
-			if (isPublic) {
+			// 公開ページに出る状態で作成された時だけ Discord へ通知する（JS無効時のフォーム経路）
+			const notifyKind = resolveNotificationKind({ isPublic: false, status }, { isPublic, status });
+			if (notifyKind) {
 				scheduleNoteNotification(platform, {
 					origin: url.origin,
 					note: { id: noteId, title, content },
-					kind: 'published'
+					kind: notifyKind
 				});
 			}
 

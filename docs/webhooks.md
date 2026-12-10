@@ -23,21 +23,22 @@
 
 ## 発火条件
 
-保存後の `is_public` で判定する（`resolveNotificationKind`）。
+**「公開ページに実際に出る状態」= `is_public = true` かつ `status = 'box'`** を基準に判定する（`isPubliclyVisible` / `resolveNotificationKind`）。公開ページ `/p/[id]` が `is_public && status='box'` でしか引けないため、box 以外を公開にしても通知しない（404リンクを送らない）。
 
-| 保存前 | 保存後            | 送る内容 |
-| ------ | ----------------- | -------- |
-| false  | true              | 「公開」 |
-| true   | true（更新）      | 「更新」 |
-| true   | false（非公開化） | 送らない |
-| false  | false             | 送らない |
+| 保存前（可視） | 保存後（可視） | 送る内容 |
+| -------------- | -------------- | -------- |
+| no             | yes            | 「公開」 |
+| yes            | yes（更新）    | 「更新」 |
+| yes            | no             | 送らない |
+| no             | no             | 送らない |
 
 - 変更が無かった保存（PUT の早期リターン等）では送らない。
 - 対象ルート:
   - `POST /api/notes`（通常は `isPublic=false` で作られるため発火しない）
   - `PUT /api/notes/[id]`
-  - `POST /api/v1/notes`（`isPublic: true` で作成した時に「公開」）
+  - `POST /api/v1/notes`（`isPublic: true` + `status: 'box'` で作成した時に「公開」）
   - `PUT /api/v1/notes/[id]`
+  - `POST /api/notes/[id]/status`（公開ノートが inbox 等から box に入った時に「公開」）
   - `POST /home/note/new?/default`（JS無効時のフォームフォールバック）
 
 連続更新のスパム抑止（デバウンス）はしない。1更新 = 1通。
