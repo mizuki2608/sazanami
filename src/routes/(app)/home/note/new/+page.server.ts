@@ -5,6 +5,7 @@ import { updateNoteLinks } from '$lib/server/db';
 import { generateSlug } from '$lib/utils/slug';
 import { ulid } from 'ulid';
 import type { Actions, PageServerLoad } from './$types';
+import { scheduleNoteNotification } from '$lib/server/notify-webhook';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) {
@@ -17,7 +18,7 @@ export const actions: Actions = {
 	// JS無効時に直接POSTされた場合のフォールバック。
 	// 画面の作成経路は +page.svelte の createNote()（POST /api/notes）に一本化しており、
 	// 通常の操作ではこのアクションは呼ばれない（フォームは method="post" を持たない）。
-	default: async ({ request, locals }) => {
+	default: async ({ request, locals, platform, url }) => {
 		if (!locals.user) {
 			throw error(401, 'Unauthorized');
 		}
@@ -68,6 +69,15 @@ export const actions: Actions = {
 			}
 
 			await updateNoteLinks(noteId, content, locals.user.id);
+
+			// 公開状態で作成された時だけ Discord へ通知する（JS無効時のフォーム経路）
+			if (isPublic) {
+				scheduleNoteNotification(platform, {
+					origin: url.origin,
+					note: { id: noteId, title, content },
+					kind: 'published'
+				});
+			}
 
 			throw redirect(303, `/home/note/${noteId}`);
 		} catch (err) {

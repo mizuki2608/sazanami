@@ -10,6 +10,7 @@ import { getBroadcastMode, publicNoteCondition } from '$lib/server/broadcast-mod
 import { syncNoteAttachments } from '$lib/server/note-attachments';
 import { generateSlug } from '$lib/utils/slug'; // スラッグ生成ユーティリティをインポート
 import { scheduleNoteEmbedding } from '$lib/server/embeddings';
+import { resolveNotificationKind, scheduleNoteNotification } from '$lib/server/notify-webhook';
 
 export const GET: RequestHandler = async ({ url, request }) => {
 	const session = await getSessionCached(request.headers);
@@ -256,6 +257,16 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		// 保存レスポンスは待たせず、裏で埋め込みを更新する
 		scheduleNoteEmbedding(platform, created);
+
+		// 公開状態で作成された時だけ Discord へ通知する（通常の POST は isPublic=false）
+		const notifyKind = resolveNotificationKind(false, Boolean(created.isPublic));
+		if (notifyKind) {
+			scheduleNoteNotification(platform, {
+				origin: new URL(request.url).origin,
+				note: created,
+				kind: notifyKind
+			});
+		}
 
 		return json(created, { status: 201 });
 	} catch (error) {

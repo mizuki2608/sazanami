@@ -8,6 +8,7 @@ import { getSessionCached } from '$lib/server/auth-session';
 import { syncNoteAttachments } from '$lib/server/note-attachments';
 import { generateSlug } from '$lib/utils/slug'; // スラッグ生成ユーティリティをインポート
 import { scheduleNoteEmbedding } from '$lib/server/embeddings';
+import { resolveNotificationKind, scheduleNoteNotification } from '$lib/server/notify-webhook';
 
 export const GET: RequestHandler = async ({ params, request }) => {
 	const session = await getSessionCached(request.headers);
@@ -305,6 +306,21 @@ export const PUT: RequestHandler = async ({ params, request, platform }) => {
 
 		// 保存レスポンスは待たせず、裏で埋め込みを更新する
 		scheduleNoteEmbedding(platform, noteWithTags);
+
+		// 公開通知: false→true は「公開」、既に公開のノートの更新は「更新」。
+		// 非公開化・変更なし（早期リターン済み）では送らない。
+		const didUpdate = Object.keys(updatedFields).length > 0 || tagsChanged;
+		const notifyKind = resolveNotificationKind(
+			Boolean(existingNote[0].isPublic),
+			Boolean(noteWithTags.isPublic)
+		);
+		if (didUpdate && notifyKind) {
+			scheduleNoteNotification(platform, {
+				origin: new URL(request.url).origin,
+				note: noteWithTags,
+				kind: notifyKind
+			});
+		}
 
 		return json(noteWithTags);
 	} catch (error) {

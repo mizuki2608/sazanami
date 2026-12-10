@@ -17,6 +17,8 @@ declare global {
 				GOOGLE_CLIENT_SECRET?: string;
 				DISCORD_CLIENT_ID?: string;
 				DISCORD_CLIENT_SECRET?: string;
+				/** ノート公開・公開ノート更新の Discord Webhook 通知先。未設定なら通知しない。 */
+				DISCORD_WEBHOOK_URL?: string;
 				SMTP_USER?: string;
 				SMTP_PASS?: string;
 				SMTP_FROM?: string;
