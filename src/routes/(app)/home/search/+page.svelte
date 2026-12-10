@@ -9,7 +9,7 @@
 	type SearchPageData = {
 		notes: Note[];
 		q: string;
-		mode?: 'keyword' | 'semantic';
+		mode?: 'keyword' | 'semantic' | 'hybrid';
 		semanticAvailable?: boolean;
 		pagination: {
 			page: number;
@@ -24,9 +24,9 @@
 	let sortKey: SortKey = $state('updatedAt_desc');
 
 	const rawNotes = $derived(data.notes || []);
-	const isSemantic = $derived(data.mode === 'semantic');
-	// 意味検索の並びはスコア順なので、クライアント側で並べ替えない
-	const notes = $derived(isSemantic ? rawNotes : sortNotes(rawNotes, sortKey));
+	// 意味・ハイブリッドの並びはスコア順なので、クライアント側で並べ替えない
+	const isRanked = $derived(data.mode === 'semantic' || data.mode === 'hybrid');
+	const notes = $derived(isRanked ? rawNotes : sortNotes(rawNotes, sortKey));
 	const hasQuery = $derived(data.q.trim().length > 0);
 	const hasPrev = $derived(data.pagination.page > 1);
 	const hasNext = $derived(data.pagination.page < data.pagination.totalPages);
@@ -43,10 +43,10 @@
 		sortKey = event.detail;
 	}
 
-	function modeLink(mode: 'keyword' | 'semantic') {
+	function modeLink(mode: 'keyword' | 'semantic' | 'hybrid') {
 		const params = new SvelteURLSearchParams();
 		if (data.q) params.set('q', data.q);
-		if (mode === 'semantic') params.set('mode', 'semantic');
+		params.set('mode', mode);
 		return `/home/search?${params.toString()}`;
 	}
 
@@ -54,6 +54,9 @@
 		const params = new SvelteURLSearchParams();
 		if (data.q) {
 			params.set('q', data.q);
+		}
+		if (data.mode) {
+			params.set('mode', data.mode);
 		}
 		params.set('page', String(nextPage));
 		return `/home/search?${params.toString()}`;
@@ -88,7 +91,12 @@
 					<div class="join">
 						<a
 							class="btn btn-xs join-item"
-							class:btn-active={data.mode !== 'semantic'}
+							class:btn-active={data.mode === 'hybrid'}
+							href={modeLink('hybrid')}>おすすめ</a
+						>
+						<a
+							class="btn btn-xs join-item"
+							class:btn-active={data.mode === 'keyword'}
 							href={modeLink('keyword')}>キーワード</a
 						>
 						<a
@@ -98,7 +106,7 @@
 						>
 					</div>
 				{/if}
-				{#if !isSemantic}
+				{#if !isRanked}
 					<SortSelector bind:value={sortKey} on:sort={handleSort} />
 				{/if}
 			</div>
