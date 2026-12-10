@@ -231,7 +231,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	// 公開状態で作成された時だけ Discord へ通知する
 	const noteForNotify = fresh ?? created;
-	const notifyKind = resolveNotificationKind(false, Boolean(noteForNotify.isPublic));
+	const notifyKind = resolveNotificationKind(
+		{ isPublic: false, status: noteForNotify.status },
+		{ isPublic: Boolean(noteForNotify.isPublic), status: noteForNotify.status }
+	);
 	if (notifyKind) {
 		scheduleNoteNotification(platform, {
 			origin: new URL(request.url).origin,

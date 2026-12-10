@@ -155,7 +155,13 @@ export const PUT: RequestHandler = async ({ request, params, platform }) => {
 	// 公開通知: false→true は「公開」、既に公開のノートの更新は「更新」。
 	// 非公開化・変更なしでは送らない。
 	const notifyKind = changed
-		? resolveNotificationKind(Boolean(existing.isPublic), Boolean((fresh ?? existing).isPublic))
+		? resolveNotificationKind(
+				{ isPublic: Boolean(existing.isPublic), status: existing.status },
+				{
+					isPublic: Boolean((fresh ?? existing).isPublic),
+					status: (fresh ?? existing).status
+				}
+			)
 		: null;
 	if (notifyKind) {
 		scheduleNoteNotification(platform, {

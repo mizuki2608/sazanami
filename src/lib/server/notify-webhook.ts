@@ -96,16 +96,32 @@ export function isAllowedWebhookUrl(raw: string | null | undefined): boolean {
 	return ALLOWED_WEBHOOK_HOSTS.has(url.hostname);
 }
 
+/** 公開ページが出る条件（`src/routes/p/[id]/+page.server.ts` と同じ）。 */
+export interface NoteVisibility {
+	isPublic: boolean;
+	status: string;
+}
+
 /**
- * 保存前後の is_public から通知種別を決める（純粋関数）。
- * 非公開化・非公開のままなら null（送らない）。
+ * 公開ページに実際に出る状態か。`is_public` だけでは足りず status='box' が要る
+ * （box 以外を公開にしても `/p/<id>` は404になるので通知しない）。
+ */
+export function isPubliclyVisible(state: NoteVisibility): boolean {
+	return state.isPublic && state.status === 'box';
+}
+
+/**
+ * 保存前後の公開状態から通知種別を決める（純粋関数）。
+ * - 保存後に公開ページに出ない（非公開 / box以外）→ null
+ * - 保存前は出ていなかった → 'published'
+ * - 保存前から出ていた → 'updated'
  */
 export function resolveNotificationKind(
-	isPublicBefore: boolean,
-	isPublicAfter: boolean
+	before: NoteVisibility,
+	after: NoteVisibility
 ): NotificationKind | null {
-	if (!isPublicAfter) return null;
-	return isPublicBefore ? 'updated' : 'published';
+	if (!isPubliclyVisible(after)) return null;
+	return isPubliclyVisible(before) ? 'updated' : 'published';
 }
 
 /**

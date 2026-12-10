@@ -7,6 +7,7 @@ import { generateRawToken, sha256Hex } from '$lib/server/api-auth';
 import { POST as createNoteV1 } from '../../src/routes/api/v1/notes/+server';
 import { PUT as updateNoteV1 } from '../../src/routes/api/v1/notes/[id]/+server';
 import { PUT as updateNoteInternal } from '../../src/routes/api/notes/[id]/+server';
+import { POST as changeStatus } from '../../src/routes/api/notes/[id]/status/+server';
 
 // 内部API（セッションCookie前提）の認証をモックする。
 // v1 は Bearer トークン経路なのでこのモックを通らない。
@@ -220,6 +221,50 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		);
 		expect(res.status).toBe(200);
 		await Promise.all(tasks);
+
+		const sent = calls(fetchMock);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(sent[0].payload.embeds[0].footer.text).toBe('公開');
+		expect(sent[0].payload.embeds[0].url).toBe(`https://sazanami.test/p/${id}`);
+	});
+
+	it('box以外で公開にしても送らない（公開ページは404のため）', async () => {
+		const { platform, tasks } = platformWith(WEBHOOK_URL);
+		const res = await createNoteV1(
+			makeEvent('https://sazanami.test/api/v1/notes', 'POST', {
+				token: writeToken,
+				body: { title: `inbox公開 ${ulid()}`, status: 'inbox', content: '本文', isPublic: true },
+				platform
+			})
+		);
+		expect(res.status).toBe(201);
+		await Promise.all(tasks);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('公開ノートが inbox から box に入ると「公開」を1通送る', async () => {
+		const { platform, tasks: createTasks } = platformWith(WEBHOOK_URL);
+		const created = await createNoteV1(
+			makeEvent('https://sazanami.test/api/v1/notes', 'POST', {
+				token: writeToken,
+				body: { title: `box移動 ${ulid()}`, status: 'inbox', content: '本文', isPublic: true },
+				platform
+			})
+		);
+		const id = ((await created.json()) as { note: { id: string } }).note.id;
+		await Promise.all(createTasks);
+		fetchMock.mockClear();
+
+		const moved = platformWith(WEBHOOK_URL);
+		const res = await changeStatus(
+			makeEvent(`https://sazanami.test/api/notes/${id}/status`, 'POST', {
+				body: { status: 'box' },
+				params: { id },
+				platform: moved.platform
+			})
+		);
+		expect(res.status).toBe(200);
+		await Promise.all(moved.tasks);
 
 		const sent = calls(fetchMock);
 		expect(fetchMock).toHaveBeenCalledTimes(1);

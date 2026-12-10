@@ -258,8 +258,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		// 保存レスポンスは待たせず、裏で埋め込みを更新する
 		scheduleNoteEmbedding(platform, created);
 
-		// 公開状態で作成された時だけ Discord へ通知する（通常の POST は isPublic=false）
-		const notifyKind = resolveNotificationKind(false, Boolean(created.isPublic));
+		// 公開ページに出る状態で作成された時だけ Discord へ通知する（通常の POST は isPublic=false）
+		const notifyKind = resolveNotificationKind(
+			{ isPublic: false, status: created.status },
+			{ isPublic: Boolean(created.isPublic), status: created.status }
+		);
 		if (notifyKind) {
 			scheduleNoteNotification(platform, {
 				origin: new URL(request.url).origin,

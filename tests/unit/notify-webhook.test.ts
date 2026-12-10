@@ -90,11 +90,20 @@ describe('isAllowedWebhookUrl（SSRF対策）', () => {
 });
 
 describe('resolveNotificationKind（発火条件）', () => {
-	it('false→true は公開・true→true は更新・非公開化は送らない', () => {
-		expect(resolveNotificationKind(false, true)).toBe('published');
-		expect(resolveNotificationKind(true, true)).toBe('updated');
-		expect(resolveNotificationKind(true, false)).toBeNull();
-		expect(resolveNotificationKind(false, false)).toBeNull();
+	const vis = (isPublic: boolean, status = 'box') => ({ isPublic, status });
+
+	it('非公開→公開は published・公開のままは updated・非公開化は送らない', () => {
+		expect(resolveNotificationKind(vis(false), vis(true))).toBe('published');
+		expect(resolveNotificationKind(vis(true), vis(true))).toBe('updated');
+		expect(resolveNotificationKind(vis(true), vis(false))).toBeNull();
+		expect(resolveNotificationKind(vis(false), vis(false))).toBeNull();
+	});
+
+	it('公開ページに出ない status（box以外）では送らない', () => {
+		expect(resolveNotificationKind(vis(false, 'inbox'), vis(true, 'inbox'))).toBeNull();
+		expect(resolveNotificationKind(vis(true, 'archived'), vis(true, 'archived'))).toBeNull();
+		// box に入った時点で「公開」として1回だけ送る
+		expect(resolveNotificationKind(vis(true, 'inbox'), vis(true, 'box'))).toBe('published');
 	});
 });
 

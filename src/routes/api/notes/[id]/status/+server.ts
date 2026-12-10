@@ -4,7 +4,8 @@ import { db } from '$lib/server/db';
 import { notes, timeline } from '$lib/server/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getSessionCached } from '$lib/server/auth-session';
-export const POST: RequestHandler = async ({ request, params }) => {
+import { resolveNotificationKind, scheduleNoteNotification } from '$lib/server/notify-webhook';
+export const POST: RequestHandler = async ({ request, params, platform }) => {
 	const session = await getSessionCached(request.headers);
 	if (!session) {
 		return json({ message: 'Unauthorized' }, { status: 401 });
@@ -26,7 +27,12 @@ export const POST: RequestHandler = async ({ request, params }) => {
 
 		// 既存のノートの状態を取得
 		const existingNote = await db
-			.select({ status: notes.status })
+			.select({
+				status: notes.status,
+				title: notes.title,
+				content: notes.content,
+				isPublic: notes.isPublic
+			})
 			.from(notes)
 			.where(and(eq(notes.id, noteId), eq(notes.userId, session.session.userId)))
 			.limit(1);
@@ -63,6 +69,23 @@ export const POST: RequestHandler = async ({ request, params }) => {
 				createdAt: now,
 				metadata: JSON.stringify({ from: oldStatus, to: status })
 			});
+
+			// 公開ノートが Box に入って公開ページに出るようになった時に通知する
+			const notifyKind = resolveNotificationKind(
+				{ isPublic: Boolean(existingNote[0].isPublic), status: oldStatus },
+				{ isPublic: Boolean(existingNote[0].isPublic), status }
+			);
+			if (notifyKind) {
+				scheduleNoteNotification(platform, {
+					origin: new URL(request.url).origin,
+					note: {
+						id: noteId,
+						title: existingNote[0].title,
+						content: existingNote[0].content
+					},
+					kind: notifyKind
+				});
+			}
 		}
 
 		return json({ success: true, message: `Note moved to ${status}` });

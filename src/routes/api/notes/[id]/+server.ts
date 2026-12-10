@@ -311,8 +311,11 @@ export const PUT: RequestHandler = async ({ params, request, platform }) => {
 		// 非公開化・変更なし（早期リターン済み）では送らない。
 		const didUpdate = Object.keys(updatedFields).length > 0 || tagsChanged;
 		const notifyKind = resolveNotificationKind(
-			Boolean(existingNote[0].isPublic),
-			Boolean(noteWithTags.isPublic)
+			{
+				isPublic: Boolean(existingNote[0].isPublic),
+				status: existingNote[0].status ?? 'inbox'
+			},
+			{ isPublic: Boolean(noteWithTags.isPublic), status: noteWithTags.status }
 		);
 		if (didUpdate && notifyKind) {
 			scheduleNoteNotification(platform, {
