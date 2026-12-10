@@ -45,8 +45,11 @@ const mockSession = {
 	}
 };
 
-/** 検索ページの load を呼ぶ。withAi=false は「埋め込みが無い環境」 */
-const callLoad = async (query: string, withAi: boolean) => {
+/** 検索ページの load を呼ぶ。withEmbeddings=false は「埋め込みが無い環境」 */
+const callLoad = async (query: string, withEmbeddings: boolean) => {
+	// 埋め込みの有効判定は OpenRouter キーの有無（platform.env 優先・無ければ process.env）
+	if (withEmbeddings) process.env.OPENROUTER_API_KEY = 'test-key';
+	else delete process.env.OPENROUTER_API_KEY;
 	const url = `http://localhost/home/search?${query}`;
 	const request = new Request(url, { method: 'GET' });
 	const event = {
@@ -57,7 +60,7 @@ const callLoad = async (query: string, withAi: boolean) => {
 		fetch: vi.fn(),
 		getClientAddress: vi.fn(() => '127.0.0.1'),
 		locals: { user: mockSession.user, session: mockSession.session, auth: mockAuth.api },
-		platform: { env: withAi ? { DB: {}, AI: {} } : { DB: {} } },
+		platform: { env: { DB: {} } },
 		route: { id: '/home/search' },
 		setHeaders: vi.fn(),
 		isDataRequest: false,

@@ -26,7 +26,7 @@ vi.mock('$lib/server/auth', () => ({
 	createAuth: vi.fn(() => mockAuth)
 }));
 
-// 埋め込みは Workers AI が必要なので、近傍探索だけ差し替える（公開条件の絞り込みは実DBで検証する）
+// 埋め込みは OpenRouter の API キーが必要なので、近傍探索だけ差し替える（公開条件の絞り込みは実DBで検証する）
 vi.mock('$lib/server/embeddings', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/server/embeddings')>();
 	return {
@@ -83,7 +83,7 @@ const createMockRequestHandlerParams = (
 			session: session ? session.session : null,
 			auth: mockAuth.api
 		},
-		platform: { env: withAi ? { DB: {}, AI: {} } : { DB: {} } },
+		platform: { env: withAi ? { DB: {}, OPENROUTER_API_KEY: 'test-key' } : { DB: {} } },
 		route: { id: '/api/notes' },
 		setHeaders: vi.fn(),
 		isDataRequest: false,

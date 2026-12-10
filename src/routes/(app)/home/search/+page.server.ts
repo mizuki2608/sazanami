@@ -5,7 +5,7 @@ import { notes, noteTags, tags } from '$lib/server/db/schema';
 import { noteListSelect, listTotalCount } from '$lib/server/db/note-list';
 import { and, eq, desc, sql, like, or, inArray, type SQL } from 'drizzle-orm';
 import { getSessionCached } from '$lib/server/auth-session';
-import { semanticSearch } from '$lib/server/embeddings';
+import { isEmbeddingConfigured, semanticSearch } from '$lib/server/embeddings';
 import { combineHybridResults, keywordScore } from '$lib/server/hybrid-search';
 import { getBroadcastMode, publicNoteCondition } from '$lib/server/broadcast-mode';
 export const load: PageServerLoad = async ({ request, url, platform }) => {
@@ -27,7 +27,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 	const offset = (page - 1) * limit;
 
 	// 意味検索（埋め込みが使える環境のみ）。ページングはせず上位N件を返す。
-	const ai = platform?.env?.AI;
+	const embeddingsAvailable = isEmbeddingConfigured(platform?.env);
 
 	// ハイブリッド（既定）: LIKE で候補を広めに拾い、タイトル一致で並べ替えた上で
 	// 意味検索の上位と RRF 統合する。件数固定・ページングなし。
@@ -46,7 +46,9 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 				.from(notes)
 				.where(and(...keywordConditions))
 				.limit(60),
-			ai ? semanticSearch(ai, sessionData.user.id, q, 30) : Promise.resolve([])
+			embeddingsAvailable
+				? semanticSearch(platform?.env, sessionData.user.id, q, 30)
+				: Promise.resolve([])
 		]);
 
 		// タイトル一致を上位に寄せてから20件に絞る（LIKE だけでは全一致が同点）
@@ -64,7 +66,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 			return {
 				q,
 				mode,
-				semanticAvailable: Boolean(ai),
+				semanticAvailable: embeddingsAvailable,
 				notes: [],
 				pagination: { page: 1, limit: 20, total: 0, totalPages: 1 }
 			};
@@ -106,14 +108,14 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 		return {
 			q,
 			mode,
-			semanticAvailable: Boolean(ai),
+			semanticAvailable: embeddingsAvailable,
 			notes: ordered,
 			pagination: { page: 1, limit: 20, total: ordered.length, totalPages: 1 }
 		};
 	}
 
-	if (q && mode === 'semantic' && ai) {
-		const hits = await semanticSearch(ai, sessionData.user.id, q, 30);
+	if (q && mode === 'semantic' && embeddingsAvailable) {
+		const hits = await semanticSearch(platform?.env, sessionData.user.id, q, 30);
 		if (hits.length === 0) {
 			return {
 				q,
@@ -208,7 +210,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 	return {
 		q,
 		mode,
-		semanticAvailable: Boolean(platform?.env?.AI),
+		semanticAvailable: isEmbeddingConfigured(platform?.env),
 		notes: notesWithTags,
 		pagination: {
 			page,

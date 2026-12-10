@@ -127,6 +127,13 @@
       "when": 1796696964571,
       "tag": "0017_yielding_justice",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796810197556,
+      "tag": "0018_qwen3_embedding_4096",
+      "breakpoints": true
     }
   ]
 }
