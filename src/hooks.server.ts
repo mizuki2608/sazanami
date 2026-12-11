@@ -18,6 +18,11 @@ function isStaticAsset(pathname: string): boolean {
 	return STATIC_PREFIXES.some((p) => pathname.startsWith(p)) || STATIC_EXTENSIONS.test(pathname);
 }
 
+/** dev 環境のホスト。検索エンジンに載せない（誤検知の材料を作らない・情報漏れ防止）。 */
+function isDevHost(host: string): boolean {
+	return host.startsWith('sazanami-dev.') || host === 'dev.sznm.f5.si';
+}
+
 function securityHeaders(url: URL): Record<string, string> {
 	const headers: Record<string, string> = {
 		// MIMEスニッフィング禁止（アップロードされた画像を別種として解釈させない）
@@ -30,6 +35,11 @@ function securityHeaders(url: URL): Record<string, string> {
 		'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()'
 		// CSPは svelte.config.js の kit.csp（nonce方式）で付与する
 	};
+
+	// dev 環境は検索結果に出さない（公開URLの誤検知・クロールによる判定を避ける）
+	if (isDevHost(url.host)) {
+		headers['x-robots-tag'] = 'noindex, nofollow, noarchive';
+	}
 
 	if (url.protocol === 'https:') {
 		headers['strict-transport-security'] = 'max-age=31536000; includeSubDomains';
