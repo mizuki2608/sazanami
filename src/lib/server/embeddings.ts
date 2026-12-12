@@ -11,6 +11,7 @@ import {
 import {
 	EMBEDDING_BATCH_SIZE,
 	EMBEDDING_MODEL,
+	INTERACTIVE_TIMEOUT_MS,
 	embedText,
 	embedTexts,
 	embeddingText,
@@ -163,14 +164,51 @@ export function scheduleNoteEmbedding(
 
 export type SemanticHit = { id: string; distance: number };
 
+/**
+ * 検索クエリの埋め込みを同一isolate内で使い回すキャッシュ。
+ * OpenRouterの埋め込みは実測1.3〜2.5秒かかるため、同じ語の再検索で毎回待たない。
+ */
+const queryEmbeddingCache = new Map<string, { vector: number[]; at: number }>();
+const QUERY_CACHE_TTL_MS = 10 * 60_000;
+const QUERY_CACHE_MAX = 200;
+
+export type SemanticSearchOptions = {
+	/** 埋め込みAPIのタイムアウト（既定2.5秒・超過時は空配列でキーワード検索に任せる） */
+	timeoutMs?: number;
+	/** 試行回数（既定1。検索は待たせない） */
+	maxAttempts?: number;
+};
+
 /** 意味検索。クエリに近いノートIDを距離順で返す */
 export async function semanticSearch(
 	platformEnv: PlatformEnv,
 	userId: string,
 	query: string,
-	limit: number
+	limit: number,
+	options: SemanticSearchOptions = {}
 ): Promise<SemanticHit[]> {
-	const vector = await embedText(requireApiKey(platformEnv), query.trim().slice(0, 2000));
+	const text = query.trim().slice(0, 2000);
+	if (!text) return [];
+
+	const cacheKey = `${EMBEDDING_MODEL}:${text}`;
+	const cached = queryEmbeddingCache.get(cacheKey);
+	let vector: number[];
+	if (cached && Date.now() - cached.at < QUERY_CACHE_TTL_MS) {
+		vector = cached.vector;
+	} else {
+		try {
+			vector = await embedText(requireApiKey(platformEnv), text, undefined, {
+				timeoutMs: options.timeoutMs ?? INTERACTIVE_TIMEOUT_MS,
+				maxAttempts: options.maxAttempts ?? 1
+			});
+		} catch (error) {
+			// 遅い/失敗した時は検索全体を落とさずキーワード検索にフォールバックする
+			console.error('semanticSearch: クエリ埋め込みに失敗（キーワード検索で継続）', error);
+			return [];
+		}
+		if (queryEmbeddingCache.size >= QUERY_CACHE_MAX) queryEmbeddingCache.clear();
+		queryEmbeddingCache.set(cacheKey, { vector, at: Date.now() });
+	}
 	const json = toVectorJson(vector);
 	// top_k は多めに取ってからユーザー・ステータスで絞る（1DB運用のため）
 	const candidates = Math.min(Math.max(limit * 3, limit), 100);
