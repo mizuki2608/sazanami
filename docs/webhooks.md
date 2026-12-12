@@ -41,7 +41,15 @@
   - `POST /api/notes/[id]/status`（公開ノートが inbox 等から box に入った時に「公開」）
   - `POST /home/note/new?/default`（JS無効時のフォームフォールバック）
 
-連続更新のスパム抑止（デバウンス）はしない。1更新 = 1通。
+## 送信のタイミング（2026-12-13変更）
+
+通知は**その場では送らない**。`note_notification_queue` に積み、**2時間おきのまとめ配信**で1通に畳む。
+
+- まとめ配信: `POST /api/notify/digest`（`Authorization: Bearer NOTIFY_DIGEST_TOKEN`）
+- cron: Hermes の `sazanami-notify-digest`（`~/.hermes/scripts/sazanami_digest.sh`・2時間ごと）
+- 同じノートの複数更新は1件に集約（公開が含まれていれば「公開」扱い）。表示は最大10件
+- 配信時に `is_public && status='box'` でなくなったものは捨てる（404リンクを送らない）
+- URL未設定ならキューにも積まない
 
 ## ペイロード
 
