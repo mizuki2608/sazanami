@@ -134,6 +134,13 @@
       "when": 1796810197556,
       "tag": "0018_qwen3_embedding_4096",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797136000000,
+      "tag": "0019_note_notification_queue",
+      "breakpoints": true
     }
   ]
 }

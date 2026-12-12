@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { ulid } from 'ulid';
 import { db } from '$lib/server/db';
-import { apiTokens, notes, user } from '$lib/server/db/schema';
-import { eq } from 'drizzle-orm';
+import { apiTokens, noteNotificationQueue, notes, user } from '$lib/server/db/schema';
+import { and, eq, isNull } from 'drizzle-orm';
+import { sendNotificationDigest } from '$lib/server/notify-webhook';
 import { generateRawToken, sha256Hex } from '$lib/server/api-auth';
 import { POST as createNoteV1 } from '../../src/routes/api/v1/notes/+server';
 import { PUT as updateNoteV1 } from '../../src/routes/api/v1/notes/[id]/+server';
@@ -151,15 +152,21 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		return body.note.id;
 	}
 
-	it('公開ノートを作成すると「公開」を1通送る', async () => {
+	/** そのノートの未送信キュー（＝まとめ配信待ち） */
+	async function pending(noteId: string) {
+		return db
+			.select()
+			.from(noteNotificationQueue)
+			.where(and(eq(noteNotificationQueue.noteId, noteId), isNull(noteNotificationQueue.sentAt)));
+	}
+
+	it('公開ノートを作成するとキューに「公開」が積まれる（即送信しない）', async () => {
 		const id = await createNote(`公開テスト ${ulid()}`, true);
 
-		const sent = calls(fetchMock);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(sent[0].url).toBe(WEBHOOK_URL);
-		expect(sent[0].payload.embeds).toHaveLength(1);
-		expect(sent[0].payload.embeds[0].footer.text).toBe('公開');
-		expect(sent[0].payload.embeds[0].url).toBe(`https://sazanami.test/p/${id}`);
+		const rows = await pending(id);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].kind).toBe('published');
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it('非公開のまま作成しても送らない', async () => {
@@ -167,7 +174,7 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('公開ノートを更新すると「更新」を送る', async () => {
+	it('公開ノートを更新するとキューに「更新」が積まれる', async () => {
 		const id = await createNote(`更新テスト ${ulid()}`, true);
 		fetchMock.mockClear();
 
@@ -183,10 +190,8 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(res.status).toBe(200);
 		await Promise.all(tasks);
 
-		const sent = calls(fetchMock);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(sent[0].payload.embeds[0].footer.text).toBe('更新');
-		expect(sent[0].payload.embeds[0].description).toBe('更新後の本文');
+		expect((await pending(id)).map((row) => row.kind)).toEqual(['published', 'updated']);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it('非公開化では送らない', async () => {
@@ -207,7 +212,7 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('内部API PUT で false→true にすると「公開」を送る', async () => {
+	it('内部API PUT で false→true にすると「公開」が積まれる', async () => {
 		const id = await createNote(`内部API公開 ${ulid()}`, false);
 		fetchMock.mockClear();
 
@@ -222,10 +227,8 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(res.status).toBe(200);
 		await Promise.all(tasks);
 
-		const sent = calls(fetchMock);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(sent[0].payload.embeds[0].footer.text).toBe('公開');
-		expect(sent[0].payload.embeds[0].url).toBe(`https://sazanami.test/p/${id}`);
+		expect((await pending(id)).map((row) => row.kind)).toEqual(['published']);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it('box以外で公開にしても送らない（公開ページは404のため）', async () => {
@@ -266,10 +269,8 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(res.status).toBe(200);
 		await Promise.all(moved.tasks);
 
-		const sent = calls(fetchMock);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(sent[0].payload.embeds[0].footer.text).toBe('公開');
-		expect(sent[0].payload.embeds[0].url).toBe(`https://sazanami.test/p/${id}`);
+		expect((await pending(id)).map((row) => row.kind)).toEqual(['published']);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it('DISCORD_WEBHOOK_URL が未設定なら fetch しない', async () => {
@@ -287,5 +288,22 @@ describe('Discord Webhook 通知（公開・公開ノート更新）', () => {
 		expect(res.status).toBe(200);
 		await Promise.all(tasks);
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('まとめ配信は1通に畳んで送り、送信済みにする', async () => {
+		const a = await createNote(`まとめA ${ulid()}`, true);
+		const b = await createNote(`まとめB ${ulid()}`, true);
+
+		const { platform } = platformWith(WEBHOOK_URL);
+		const result = await sendNotificationDigest(platform as never, 'https://sazanami.test');
+
+		expect(result.sent).toBe(true);
+		expect(result.notes).toBeGreaterThanOrEqual(2);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const sent = calls(fetchMock)[0];
+		expect(sent.url).toBe(WEBHOOK_URL);
+		expect(sent.payload.embeds.length).toBeGreaterThanOrEqual(2);
+		expect(await pending(a)).toHaveLength(0);
+		expect(await pending(b)).toHaveLength(0);
 	});
 });
