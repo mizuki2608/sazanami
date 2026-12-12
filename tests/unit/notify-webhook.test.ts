@@ -137,7 +137,7 @@ describe('scheduleNoteNotification', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('waitUntil に載せて POST する', async () => {
+	it('waitUntil に載せてキューに積む（送信はまとめ配信が行う）', async () => {
 		const tasks: Promise<unknown>[] = [];
 		const platform = {
 			env: { DISCORD_WEBHOOK_URL: WEBHOOK_URL },
@@ -148,25 +148,7 @@ describe('scheduleNoteNotification', () => {
 		expect(tasks).toHaveLength(1);
 		await Promise.all(tasks);
 
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-		expect(url).toBe(WEBHOOK_URL);
-		expect(init.method).toBe('POST');
-		const payload = JSON.parse(String(init.body));
-		expect(payload.embeds[0].footer.text).toBe('公開');
-		expect(payload.embeds[0].url).toBe('https://sazanami.test/p/01JNOTE0000000000000000AB');
-	});
-
-	it('fetch が失敗しても例外を投げない（ノート保存を壊さない）', async () => {
-		fetchMock.mockRejectedValueOnce(new Error('network down'));
-		const tasks: Promise<unknown>[] = [];
-		const platform = {
-			env: { DISCORD_WEBHOOK_URL: WEBHOOK_URL },
-			context: { waitUntil: (p: Promise<unknown>) => tasks.push(p) }
-		} as unknown as App.Platform;
-
-		scheduleNoteNotification(platform, target);
-		await expect(Promise.all(tasks)).resolves.toBeDefined();
-		expect(errorSpy).toHaveBeenCalled();
+		// 即時送信はしない
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });

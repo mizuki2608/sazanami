@@ -253,10 +253,24 @@ export async function createTables() {
 		`CREATE UNIQUE INDEX link_previews_user_url_unique ON link_previews (user_id, url);`
 	);
 	await client.execute(`CREATE INDEX link_previews_fetched_idx ON link_previews (fetched_at);`);
+	await client.execute(
+		`CREATE TABLE note_notification_queue (
+			id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+			note_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			sent_at INTEGER,
+			FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
+		);`
+	);
+	await client.execute(
+		`CREATE INDEX note_notification_queue_unsent_idx ON note_notification_queue (sent_at, created_at);`
+	);
 }
 
 // Function to drop tables for test cleanup
 export async function dropTables() {
+	await client.execute(`DROP TABLE IF EXISTS note_notification_queue;`);
 	await client.execute(`DROP TABLE IF EXISTS link_previews;`);
 	await client.execute(`DROP TABLE IF EXISTS api_tokens;`);
 	await client.execute(`DROP TABLE IF EXISTS user_settings;`);

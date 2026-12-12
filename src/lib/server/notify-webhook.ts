@@ -15,6 +15,10 @@
  */
 
 import { env as privateEnv } from '$env/dynamic/private';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+
+import { db } from '$lib/server/db';
+import { noteNotificationQueue, notes } from '$lib/server/db/schema';
 import { markdownToPlainText } from '$lib/utils/ogp';
 
 /** 通知の種類。footer の文言になる。 */
@@ -190,25 +194,8 @@ export async function sendNoteNotification(
 	}
 }
 
-/**
- * レスポンスを待たせずに通知を送る。
- * waitUntil が使える環境ではそこに載せ、無ければ投げっぱなしにする
- * （fetch には3秒のタイムアウトがある）。URL未設定なら何もしない。
- */
-export function scheduleNoteNotification(
-	platform: App.Platform | undefined,
-	target: NotificationTarget
-): void {
-	const webhookUrl = resolveWebhookUrl(platform);
-	if (!webhookUrl) return;
-
-	if (!isAllowedWebhookUrl(webhookUrl)) {
-		console.error('Refusing to send note notification: webhook URL is not an allowed Discord host');
-		return;
-	}
-
-	const task = sendNoteNotification(webhookUrl, target);
-
+/** waitUntil が使えればそこに載せる（無ければ投げっぱなし） */
+function runInBackground(platform: App.Platform | undefined, task: Promise<unknown>): void {
 	const ctx = platform as
 		| {
 				context?: { waitUntil?: (p: Promise<unknown>) => void };
@@ -219,5 +206,132 @@ export function scheduleNoteNotification(
 		ctx.context.waitUntil(task);
 	} else if (ctx?.ctx?.waitUntil) {
 		ctx.ctx.waitUntil(task);
+	} else {
+		void task;
 	}
+}
+
+/**
+ * 通知を「その場で送る」のではなくキューに積む。
+ * 実際の送信は2〜3時間おきのまとめ配信（sendNotificationDigest）が行う。
+ * URL未設定なら積まない（設定後に溜まった分が一気に飛ぶのを避ける）。
+ */
+export function scheduleNoteNotification(
+	platform: App.Platform | undefined,
+	target: NotificationTarget
+): void {
+	const webhookUrl = resolveWebhookUrl(platform);
+	if (!webhookUrl) return;
+	if (!isAllowedWebhookUrl(webhookUrl)) {
+		console.error(
+			'Refusing to queue note notification: webhook URL is not an allowed Discord host'
+		);
+		return;
+	}
+
+	const task = db
+		.insert(noteNotificationQueue)
+		.values({ noteId: target.note.id, kind: target.kind, createdAt: new Date(), sentAt: null })
+		.catch((error) => {
+			// 通知の失敗でノート保存を壊さない
+			console.error('Failed to queue note notification:', error);
+		});
+
+	runInBackground(platform, task);
+}
+
+export type DigestResult = { notes: number; events: number; sent: boolean };
+
+/**
+ * 溜まった通知を1通にまとめて送る。送信できた分だけ sent_at を埋める。
+ * 同じノートの複数更新は1件に畳み、公開が含まれていれば「公開」として扱う。
+ */
+export async function sendNotificationDigest(
+	platform: App.Platform | undefined,
+	origin: string
+): Promise<DigestResult> {
+	const webhookUrl = resolveWebhookUrl(platform);
+	if (!webhookUrl || !isAllowedWebhookUrl(webhookUrl)) {
+		return { notes: 0, events: 0, sent: false };
+	}
+
+	const rows = await db
+		.select({
+			id: noteNotificationQueue.id,
+			noteId: noteNotificationQueue.noteId,
+			kind: noteNotificationQueue.kind,
+			title: notes.title,
+			content: notes.content,
+			isPublic: notes.isPublic,
+			status: notes.status
+		})
+		.from(noteNotificationQueue)
+		.innerJoin(notes, eq(noteNotificationQueue.noteId, notes.id))
+		.where(
+			and(isNull(noteNotificationQueue.sentAt), eq(notes.isPublic, true), eq(notes.status, 'box'))
+		)
+		.orderBy(noteNotificationQueue.id)
+		.limit(200);
+
+	if (rows.length === 0) return { notes: 0, events: 0, sent: false };
+
+	const byNote = new Map<
+		string,
+		{ kind: NotificationKind; title: string; content: string; ids: number[] }
+	>();
+	for (const row of rows) {
+		const current = byNote.get(row.noteId);
+		if (current) {
+			current.ids.push(row.id);
+			if (row.kind === 'published') current.kind = 'published';
+		} else {
+			byNote.set(row.noteId, {
+				kind: row.kind as NotificationKind,
+				title: row.title ?? '',
+				content: row.content ?? '',
+				ids: [row.id]
+			});
+		}
+	}
+
+	// 表示は最大10件（残りは件数だけ知らせる）
+	const entries = [...byNote.entries()].slice(0, 10);
+	const payload = {
+		content: `📝 Sazanami の更新まとめ（${byNote.size}件）`,
+		embeds: entries.map(([noteId, note]) => {
+			const built = buildDiscordPayload(
+				{ id: noteId, title: note.title, content: note.content },
+				note.kind,
+				buildPublicNoteUrl(origin, noteId)
+			);
+			return built.embeds[0];
+		})
+	};
+
+	try {
+		const response = await fetch(webhookUrl, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+		});
+		if (!response.ok) {
+			console.error('Discord webhook responded with status:', response.status);
+			return { notes: 0, events: rows.length, sent: false };
+		}
+	} catch (error) {
+		console.error('Failed to send Discord webhook:', error);
+		return { notes: 0, events: rows.length, sent: false };
+	}
+
+	// 送信できたものだけ既読にする（対象外の公開状態変化はここで一緒に片付ける）
+	const sentIds = [...byNote.values()].flatMap((note) => note.ids);
+	const skippedIds = rows.filter((row) => !sentIds.includes(row.id)).map((row) => row.id);
+	const allIds = [...sentIds, ...skippedIds];
+	await db
+		.update(noteNotificationQueue)
+		.set({ sentAt: new Date() })
+		.where(inArray(noteNotificationQueue.id, allIds));
+
+	return { notes: byNote.size, events: rows.length, sent: true };
 }

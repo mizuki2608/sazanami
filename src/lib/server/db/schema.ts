@@ -298,3 +298,16 @@ export const noteEmbeddings = sqliteTable('note_embeddings', {
 	embedding: float32Vector('embedding').notNull(),
 	updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
 });
+
+/** 公開・更新の通知キュー（即送信せず、まとめ配信ジョブが2〜3時間ごとに送る） */
+export const noteNotificationQueue = sqliteTable('note_notification_queue', {
+	id: integer('id').primaryKey({ autoIncrement: true }),
+	noteId: text('note_id')
+		.notNull()
+		.references(() => notes.id, { onDelete: 'cascade' }),
+	// 'published' | 'updated'
+	kind: text('kind').notNull(),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+	// 送信済みなら日時、未送信なら NULL
+	sentAt: integer('sent_at', { mode: 'timestamp_ms' })
+});
