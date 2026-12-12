@@ -1,103 +1,116 @@
 // src/service-worker.ts
-// SvelteKitの標準のService Workerファイル。
-// $service-workerの仮想モジュールはここでしか使えない。
+// 戦略（2026-12-12改訂）:
+// - 静的アセット（/_app/ とビルド成果物・static配下）: Cache First
+// - ナビゲーション（HTML）と SvelteKit のデータ（__data.json）: Stale-While-Revalidate 風。
+//   「キャッシュがあれば、ネットワークが2.5秒以内に返れば最新を返し、遅ければキャッシュを即返す」。
+//   裏でネットワークは継続してキャッシュを更新する。オフライン時はキャッシュを返す。
+//   → 再訪・戻る/進む・オフライン閲覧が速い。書き込み後は SvelteKit の invalidateAll が
+//      新しい __data.json を要求し、ネットワークが速ければ最新が返るので一覧も更新される。
+// - /api/auth/*: SWを一切通さない（キャッシュされた未ログイン応答でログインループになるため）
+// - その他の /api GET: Network First → オフライン時はキャッシュ
+// - 非GET: そのまま通す（オフラインでの書き込みキューは未実装＝次の段階）
 //
-// 戦略（2026-08-17整理・オフライン対応）:
-// - 静的アセット（JS/CSS/static）: Cache First（インストール時にプリキャッシュ）
-// - ナビゲーション（ページHTML）: Network First → オフライン時はキャッシュ
-//   （一度訪れたページはオフラインでも表示できる。認証状態込みのHTMLが
-//    ユーザーごとに混ざらないよう、シングルユーザー用途として許容）
-// - API GET: Network First → オフライン時はキャッシュ
-// - API 非GET（PUT/POST/DELETE）: キャッシュせずそのまま通す
-//   （オフライン時の書き込みはクライアント側のoffline-queue.tsがIndexedDBに
-//    キューし、オンライン復帰後に再送する）
+// 認証込みHTMLをキャッシュする点はシングルユーザー用途として許容する。
+// ただし /login とリダイレクト/エラー応答はキャッシュしない。
 
 import { build, files, version } from '$service-worker';
 
-// キャッシュ名とバージョンを定義
-const CACHE_NAME = `sazanami-cache-${version}`;
-const API_CACHE_NAME = `sazanami-api-cache-${version}`;
+const ASSET_CACHE = `sazanami-asset-${version}`;
+const PAGE_CACHE = `sazanami-page-${version}`;
+const API_CACHE = `sazanami-api-${version}`;
 
-// キャッシュするアセットのリストを動的に生成
-// build: SvelteKitが生成した全ファイル（JS, CSSなど）
-// files: staticフォルダ内の全ファイル
 const ASSETS_TO_CACHE = [...build, ...files];
+
+/** ネットワークがこの時間内に返らなければキャッシュを使う */
+const STALE_FALLBACK_MS = 2500;
 
 declare let self: ServiceWorkerGlobalScope;
 
-/**
- * Service Workerのインストールイベントハンドラ
- */
 self.addEventListener('install', (event) => {
 	event.waitUntil(
 		caches
-			.open(CACHE_NAME)
+			.open(ASSET_CACHE)
 			.then((cache) => cache.addAll(ASSETS_TO_CACHE))
 			.catch((error) => {
 				console.error('[Service Worker] Failed to cache static assets:', error);
 			})
 	);
-
-	// 新しいService Workerを即座にアクティベートする
 	self.skipWaiting();
 });
 
-/**
- * Service Workerのアクティベートイベントハンドラ
- * 古いキャッシュをクリアする
- */
 self.addEventListener('activate', (event) => {
-	event.waitUntil(
-		caches.keys().then((cacheNames) => {
-			return Promise.all(
-				cacheNames
-					.filter((name) => name !== CACHE_NAME && name !== API_CACHE_NAME)
-					.map((name) => caches.delete(name))
-			);
-		})
-	);
-	// 旧バージョンがキャッシュした認証系レスポンスを掃除する
 	event.waitUntil(
 		caches
 			.keys()
-			.then((names) => Promise.all(names.map((name) => caches.open(name))))
-			.then((cachesList) =>
+			.then((names) =>
 				Promise.all(
-					cachesList.map(async (cache) => {
-						const keys = await cache.keys();
-						await Promise.all(
-							keys
-								.filter((req) => new URL(req.url).pathname.startsWith('/api/auth/'))
-								.map((req) => cache.delete(req))
-						);
-					})
+					names
+						.filter((name) => ![ASSET_CACHE, PAGE_CACHE, API_CACHE].includes(name))
+						.map((name) => caches.delete(name))
 				)
 			)
 	);
 	self.clients.claim();
 });
 
+/** キャッシュしてよい応答か（redirect・認証エラー・ログイン画面は保存しない） */
+function isCacheable(requestUrl: URL, response: Response): boolean {
+	if (!response || response.status !== 200) return false;
+	if (response.type !== 'basic') return false;
+	const path = requestUrl.pathname;
+	if (path === '/login' || path.startsWith('/login/')) return false;
+	if (path.startsWith('/api/auth/')) return false;
+	return true;
+}
+
 /**
- * Service Workerのフェッチイベントハンドラ
+ * キャッシュがあれば「速いネットワーク優先・遅ければキャッシュ」。
+ * キャッシュが無ければ素直にネットワークを待つ。
  */
+async function staleWhileRevalidate(
+	request: Request,
+	cacheName: string,
+	fallbackMs = STALE_FALLBACK_MS
+): Promise<Response | null> {
+	const cache = await caches.open(cacheName);
+	const cached = await cache.match(request);
+
+	const network = fetch(request)
+		.then((response) => {
+			if (isCacheable(new URL(request.url), response)) {
+				cache.put(request, response.clone());
+			}
+			return response;
+		})
+		.catch(() => null);
+
+	if (!cached) {
+		return network;
+	}
+
+	const winner = await Promise.race([
+		network,
+		new Promise<null>((resolve) => setTimeout(() => resolve(null), fallbackMs))
+	]);
+	return winner ?? cached;
+}
+
 self.addEventListener('fetch', (event) => {
 	const request = event.request;
 	const requestUrl = new URL(request.url);
 
-	// 同オリジンのみ処理（外部CDN等はそのまま通す）
+	// 同一オリジンのみ処理
 	if (requestUrl.origin !== self.location.origin) return;
 
-	// 認証まわりはSWで一切触らない（キャッシュされた「未ログイン」応答を返すと
-	// ログイン済みでもログイン画面へ飛ばされる＝PWAで毎回ログインになる原因）
+	// 認証まわりは素通し（キャッシュされた未ログイン応答を返さない）
 	if (requestUrl.pathname.startsWith('/api/auth/')) return;
 
-	// ナビゲーション（ページHTML）: ネットワークのみ。
-	// HTMLにはユーザーごとの認証状態が入るためキャッシュしない（古いHTMLや
-	// ログイン画面が返るとログアウトしたように見える）。オフライン時は簡易ページ。
+	// ナビゲーション（ページHTML）: キャッシュ併用＋オフライン時は簡易ページ
 	if (request.mode === 'navigate') {
 		event.respondWith(
-			fetch(request).catch(
-				() =>
+			staleWhileRevalidate(request, PAGE_CACHE).then(
+				(response) =>
+					response ??
 					new Response(
 						'<!doctype html><meta charset="utf-8"><title>オフライン</title><p style="font-family:system-ui;padding:2rem">オフラインです。接続が戻ったら再読み込みしてください。</p>',
 						{ status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } }
@@ -107,61 +120,59 @@ self.addEventListener('fetch', (event) => {
 		return;
 	}
 
-	// APIリクエスト（認証系は上で素通し済み）
-	if (requestUrl.pathname.startsWith('/api/')) {
-		// GETのみキャッシュ（Network First）
-		if (request.method === 'GET') {
-			event.respondWith(
-				fetch(request)
-					.then((response) => {
-						if (response.status === 200) {
-							const responseToCache = response.clone();
-							caches.open(API_CACHE_NAME).then((cache) => {
-								cache.put(request, responseToCache);
-							});
-						}
-						return response;
-					})
-					.catch(async () => {
-						const cached = await caches.match(request);
-						if (cached) return cached;
-						return new Response(JSON.stringify({ message: 'You are offline' }), {
-							status: 503,
-							statusText: 'Service Unavailable',
-							headers: { 'Content-Type': 'application/json' }
-						});
-					})
-			);
-			return;
-		}
-		// 非GET（PUT/POST/DELETE）: そのまま通す（キャッシュしない）
-		// オフライン時はfetchが失敗し、クライアント側のoffline-queueが処理する
-		return;
-	}
-
-	// SvelteKitのデータエンドポイント（__data.json）はキャッシュしない
-	// Cache Firstにすると、保存→invalidateAll()しても古いデータを返し続け、一覧に反映されない
+	// SvelteKit のデータ（__data.json）: ページと同じ扱い
 	if (requestUrl.pathname.endsWith('__data.json')) {
+		event.respondWith(
+			staleWhileRevalidate(request, PAGE_CACHE).then(
+				(response) =>
+					response ??
+					new Response(JSON.stringify({ message: 'You are offline' }), {
+						status: 503,
+						headers: { 'content-type': 'application/json' }
+					})
+			)
+		);
 		return;
 	}
 
-	// その他の静的アセット（Cache First）
+	// API GET: Network First → オフライン時はキャッシュ
+	if (requestUrl.pathname.startsWith('/api/')) {
+		if (request.method !== 'GET') return;
+		event.respondWith(
+			fetch(request)
+				.then((response) => {
+					if (response.status === 200) {
+						const copy = response.clone();
+						caches.open(API_CACHE).then((cache) => cache.put(request, copy));
+					}
+					return response;
+				})
+				.catch(async () => {
+					const cached = await caches.match(request);
+					if (cached) return cached;
+					return new Response(JSON.stringify({ message: 'You are offline' }), {
+						status: 503,
+						statusText: 'Service Unavailable',
+						headers: { 'Content-Type': 'application/json' }
+					});
+				})
+		);
+		return;
+	}
+
+	// それ以外（JS/CSS/画像など）: Cache First
+	// ページHTMLをここで拾わないよう、/_app/ と拡張子付きだけを対象にする
+	const isAsset =
+		requestUrl.pathname.startsWith('/_app/') || /\.[a-z0-9]+$/i.test(requestUrl.pathname);
+	if (!isAsset) return;
+
 	event.respondWith(
 		caches.match(request).then((cachedResponse) => {
-			if (cachedResponse) {
-				return cachedResponse;
-			}
-
+			if (cachedResponse) return cachedResponse;
 			return fetch(request).then((response) => {
-				if (!response || response.status !== 200 || response.type !== 'basic') {
-					return response;
-				}
-
-				const responseToCache = response.clone();
-				caches.open(CACHE_NAME).then((cache) => {
-					cache.put(request, responseToCache);
-				});
-
+				if (!response || response.status !== 200 || response.type !== 'basic') return response;
+				const copy = response.clone();
+				caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy));
 				return response;
 			});
 		})
