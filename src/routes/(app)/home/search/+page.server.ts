@@ -135,6 +135,7 @@ export const load: PageServerLoad = async ({ request, url, platform, setHeaders 
 			];
 		});
 
+		flushTimings();
 		return {
 			q,
 			mode,
