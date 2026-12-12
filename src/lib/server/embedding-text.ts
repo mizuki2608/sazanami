@@ -58,6 +58,16 @@ const RETRYABLE_STATUS = new Set([408, 409, 429, 500, 502, 503, 504]);
 const MAX_ATTEMPTS = 3;
 const REQUEST_TIMEOUT_MS = 60_000;
 
+/** 画面表示のために待てる上限（検索の体感優先）。超えたら呼び出し側がキーワード検索に落ちる */
+export const INTERACTIVE_TIMEOUT_MS = 2_500;
+
+export type EmbedOptions = {
+	/** 1回のリクエストのタイムアウト（既定60秒） */
+	timeoutMs?: number;
+	/** 試行回数（既定3） */
+	maxAttempts?: number;
+};
+
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -78,8 +88,11 @@ function retryDelayMs(
 export async function embedTexts(
 	apiKey: string,
 	texts: string[],
-	fetchImpl: EmbeddingFetch = fetch as unknown as EmbeddingFetch
+	fetchImpl: EmbeddingFetch = fetch as unknown as EmbeddingFetch,
+	options: EmbedOptions = {}
 ): Promise<number[][]> {
+	const maxAttempts = Math.max(1, options.maxAttempts ?? MAX_ATTEMPTS);
+	const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 	if (!apiKey || !apiKey.trim()) {
 		throw new Error(`${EMBEDDING_API_KEY_ENV} is not configured`);
 	}
@@ -96,7 +109,7 @@ export async function embedTexts(
 	});
 
 	let lastError: Error | null = null;
-	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+	for (let attempt = 0; attempt < maxAttempts; attempt++) {
 		let response: Awaited<ReturnType<EmbeddingFetch>>;
 		try {
 			response = await fetchImpl(EMBEDDINGS_URL, {
@@ -106,11 +119,11 @@ export async function embedTexts(
 					'Content-Type': 'application/json'
 				},
 				body,
-				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+				signal: AbortSignal.timeout(timeoutMs)
 			});
 		} catch (error) {
 			lastError = error instanceof Error ? error : new Error(String(error));
-			if (attempt + 1 < MAX_ATTEMPTS) {
+			if (attempt + 1 < maxAttempts) {
 				await sleep(retryDelayMs(attempt));
 				continue;
 			}
@@ -122,7 +135,7 @@ export async function embedTexts(
 			lastError = new Error(
 				`embedding request failed: HTTP ${response.status} ${text.slice(0, 300)}`
 			);
-			if (RETRYABLE_STATUS.has(response.status) && attempt + 1 < MAX_ATTEMPTS) {
+			if (RETRYABLE_STATUS.has(response.status) && attempt + 1 < maxAttempts) {
 				await sleep(retryDelayMs(attempt, response));
 				continue;
 			}
@@ -168,9 +181,10 @@ export async function embedTexts(
 export async function embedText(
 	apiKey: string,
 	text: string,
-	fetchImpl?: EmbeddingFetch
+	fetchImpl?: EmbeddingFetch,
+	options: EmbedOptions = {}
 ): Promise<number[]> {
-	const [vector] = await embedTexts(apiKey, [text], fetchImpl);
+	const [vector] = await embedTexts(apiKey, [text], fetchImpl, options);
 	return vector;
 }
 

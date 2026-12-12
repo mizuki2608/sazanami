@@ -38,7 +38,15 @@ export function createAuth(platformEnv?: Record<string, string>) {
 		// 取りこぼした端末（PWA・SW経由のアクセス等）が約1日でログアウトする事象が出る。
 		session: {
 			expiresIn: 60 * 60 * 24 * 28,
-			updateAge: 60 * 60 * 24 * 28
+			updateAge: 60 * 60 * 24 * 28,
+			// Worker→Turso(東京)のセッション照会だけで実測 0.8秒かかっていた（2026-12-12）。
+			// 5分だけセッションを暗号化Cookieに載せ、その間はDBを引かない。
+			// 失効・ログアウトの反映は最大5分遅れる（許容）。
+			cookieCache: {
+				enabled: true,
+				maxAge: 60 * 5,
+				strategy: 'jwe' as const
+			}
 		},
 		emailAndPassword: {
 			enabled: true,
