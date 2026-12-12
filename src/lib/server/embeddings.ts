@@ -192,20 +192,31 @@ export async function semanticSearch(
 
 	const cacheKey = `${EMBEDDING_MODEL}:${text}`;
 	const cached = queryEmbeddingCache.get(cacheKey);
-	let vector: number[];
+	let vector: number[] | null;
 	if (cached && Date.now() - cached.at < QUERY_CACHE_TTL_MS) {
 		vector = cached.vector;
 	} else {
-		try {
-			vector = await embedText(requireApiKey(platformEnv), text, undefined, {
-				timeoutMs: options.timeoutMs ?? INTERACTIVE_TIMEOUT_MS,
+		// workers環境では AbortSignal.timeout だけだと待たされることがある（実測6秒）ため、
+		// Promise.race で「ここまで待ったら諦める」を強制する
+		const limitMs = options.timeoutMs ?? INTERACTIVE_TIMEOUT_MS;
+		vector = await new Promise<number[] | null>((resolve) => {
+			const timer = setTimeout(() => resolve(null), limitMs);
+			embedText(requireApiKey(platformEnv), text, undefined, {
+				timeoutMs: limitMs,
 				maxAttempts: options.maxAttempts ?? 1
-			});
-		} catch (error) {
-			// 遅い/失敗した時は検索全体を落とさずキーワード検索にフォールバックする
-			console.error('semanticSearch: クエリ埋め込みに失敗（キーワード検索で継続）', error);
-			return [];
-		}
+			})
+				.then((result) => {
+					clearTimeout(timer);
+					resolve(result);
+				})
+				.catch((error) => {
+					clearTimeout(timer);
+					console.error('semanticSearch: クエリ埋め込みに失敗（キーワード検索で継続）', error);
+					resolve(null);
+				});
+		});
+		// 遅い/失敗した時は検索全体を落とさずキーワード検索にフォールバックする
+		if (!vector) return [];
 		if (queryEmbeddingCache.size >= QUERY_CACHE_MAX) queryEmbeddingCache.clear();
 		queryEmbeddingCache.set(cacheKey, { vector, at: Date.now() });
 	}
