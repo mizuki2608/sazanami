@@ -8,7 +8,14 @@ import { getSessionCached } from '$lib/server/auth-session';
 import { isEmbeddingConfigured, semanticSearch } from '$lib/server/embeddings';
 import { combineHybridResults, keywordScore } from '$lib/server/hybrid-search';
 import { getBroadcastMode, publicNoteCondition } from '$lib/server/broadcast-mode';
-export const load: PageServerLoad = async ({ request, url, platform }) => {
+export const load: PageServerLoad = async ({ request, url, platform, setHeaders }) => {
+	const timings: string[] = [];
+	const mark = (name: string, startedAt: number) =>
+		timings.push(`${name};dur=${(performance.now() - startedAt).toFixed(1)}`);
+	/** 計測値を Server-Timing で返す（実機でボトルネックを特定するため） */
+	const flushTimings = () => {
+		if (timings.length > 0) setHeaders({ 'server-timing': timings.join(', ') });
+	};
 	const sessionData = await getSessionCached(request.headers);
 
 	if (!sessionData?.session) {
@@ -16,7 +23,9 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 	}
 
 	// 配信モード中は公開ノート（公開かつBox）だけを出す
+	const tBroadcast = performance.now();
 	const broadcastMode = await getBroadcastMode(sessionData.user.id);
+	mark('broadcast', tBroadcast);
 
 	const q = (url.searchParams.get('q') || '').trim();
 	const requestedMode = url.searchParams.get('mode');
@@ -40,16 +49,33 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 		];
 
 		// LIKE 候補の取得とクエリ埋め込みは互いに独立なので同時に走らせる
+		const tHybrid = performance.now();
+		let likeMs = 0;
+		let embedMs = 0;
 		const [candidates, semanticHits] = await Promise.all([
-			db
-				.select({ id: notes.id, title: notes.title, content: notes.content })
-				.from(notes)
-				.where(and(...keywordConditions))
-				.limit(60),
-			embeddingsAvailable
-				? semanticSearch(platform?.env, sessionData.user.id, q, 30)
-				: Promise.resolve([])
+			(async () => {
+				const started = performance.now();
+				try {
+					return await db
+						.select({ id: notes.id, title: notes.title, content: notes.content })
+						.from(notes)
+						.where(and(...keywordConditions))
+						.limit(60);
+				} finally {
+					likeMs = performance.now() - started;
+				}
+			})(),
+			(async () => {
+				if (!embeddingsAvailable) return [];
+				const started = performance.now();
+				try {
+					return await semanticSearch(platform?.env, sessionData.user.id, q, 30);
+				} finally {
+					embedMs = performance.now() - started;
+				}
+			})()
 		]);
+		timings.push(`like;dur=${likeMs.toFixed(1)}`, `semantic;dur=${embedMs.toFixed(1)}`);
 
 		// タイトル一致を上位に寄せてから20件に絞る（LIKE だけでは全一致が同点）
 		const keywordHits = candidates
@@ -63,6 +89,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 		const fused = combineHybridResults({ keywordHits, semanticHits, k: 60 }).slice(0, 20);
 
 		if (fused.length === 0) {
+			flushTimings();
 			return {
 				q,
 				mode,
@@ -73,6 +100,7 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 		}
 
 		// 表示に必要な列（タグ含む）は id 群でまとめて1回だけ引く
+		const tRows = performance.now();
 		const rows = await db
 			.select({ ...noteListSelect })
 			.from(notes)
@@ -90,6 +118,8 @@ export const load: PageServerLoad = async ({ request, url, platform }) => {
 			)
 			.groupBy(notes.id);
 
+		mark('rows', tRows);
+		mark('hybrid', tHybrid);
 		const byId = new Map(rows.map((row) => [row.id, row]));
 		const ordered = fused.flatMap(({ id, score }) => {
 			const row = byId.get(id);
