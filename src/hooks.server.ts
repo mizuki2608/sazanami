@@ -58,7 +58,21 @@ const ALIAS_HOSTS = new Set([
 	'app.sznm.f5.si'
 ]);
 
+/** 計測用: Server-Timing ヘッダーに各段階の所要msを載せる（実機の数字で詰めるため） */
+type Timing = { name: string; dur: number };
+function withServerTiming(headers: Headers, timings: Timing[]): void {
+	if (headers.has('server-timing')) return;
+	const value = timings
+		.filter((t) => Number.isFinite(t.dur) && t.dur >= 0)
+		.map((t) => `${t.name};dur=${t.dur.toFixed(1)}`)
+		.join(', ');
+	if (value) headers.set('server-timing', value);
+}
+
 export const handle: Handle = async ({ event, resolve }) => {
+	// どの段階が重いかを実機で測るための起点（Worker内のCPU時間ではなく経過時間）
+	const start = performance.now();
+	let sessionMs = 0;
 	// During build/analysis, environment variables are unavailable.
 	// Defer auth initialization to runtime.
 	if (building) {
@@ -84,6 +98,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (!PUBLIC_API.has(pathname)) {
 		const auth = createAuth(event.platform?.env as Record<string, string> | undefined);
 
+		const sessionStart = performance.now();
 		try {
 			const result = await getSessionCached(event.request.headers);
 
@@ -94,6 +109,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		} catch (error) {
 			console.error('Error getting session:', error);
 		}
+		sessionMs = performance.now() - sessionStart;
 
 		// /api/auth/* は better-auth に完全委譲する。
 		// 標準の svelteKitHandler は「リクエストのオリジン == BETTER_AUTH_URLのオリジン」を要求し、
@@ -103,16 +119,25 @@ export const handle: Handle = async ({ event, resolve }) => {
 		const basePath = authOptions?.basePath ?? '/api/auth';
 		if (pathname === basePath || pathname.startsWith(`${basePath}/`)) {
 			const response = await auth.handler(event.request);
-			return withSecurityHeaders(response, event.url);
+			return withSecurityHeaders(response, event.url, [
+				{ name: 'auth', dur: sessionMs },
+				{ name: 'total', dur: performance.now() - start }
+			]);
 		}
 	}
 
-	return withSecurityHeaders(await resolve(event), event.url);
+	const resolved = await resolve(event);
+	return withSecurityHeaders(resolved, event.url, [
+		{ name: 'auth', dur: sessionMs },
+		{ name: 'load', dur: performance.now() - start - sessionMs },
+		{ name: 'total', dur: performance.now() - start }
+	]);
 };
 
-function withSecurityHeaders(response: Response, url: URL): Response {
+function withSecurityHeaders(response: Response, url: URL, timings: Timing[] = []): Response {
 	if (!response || typeof response !== 'object') return response;
 	const headers = new Headers(response.headers);
+	withServerTiming(headers, timings);
 	for (const [key, value] of Object.entries(securityHeaders(url))) {
 		// エンドポイント側が明示したヘッダーを優先する
 		if (!headers.has(key)) headers.set(key, value);
