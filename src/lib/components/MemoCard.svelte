@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import type { Note } from '$lib/types';
 	import hljs from 'highlight.js/lib/common';
 	import { sanitizeHtml, escapeHtml } from '$lib/utils/sanitize';
@@ -8,34 +8,13 @@
 
 	export let note: Note;
 	export let linkToDetail = false; // Default to false for modal behavior
-	// ノート一覧（Box）などピン留めを許可する画面だけ true にする
+	// ピン留め中のノートにだけバッジを出す画面（ノート一覧）で true にする。
+	// ピンの付け外しはノート詳細ページで行う。
 	export let showPin = false;
 
 	const dispatch = createEventDispatcher<{ edit: Note }>();
 
-	// ピンは楽観更新（押した瞬間にアイコンを切り替え、失敗したら戻す）
-	let pinned = note.isPinned;
-	let pinBusy = false;
-	$: pinned = note.isPinned;
-
 	const PIN_ICON = 'M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z';
-
-	async function togglePin() {
-		if (pinBusy) return;
-		pinBusy = true;
-		const next = !pinned;
-		pinned = next;
-		try {
-			const res = await fetch(`/api/notes/${note.id}/pin`, { method: 'POST' });
-			if (!res.ok) throw new Error(`status ${res.status}`);
-			await invalidateAll();
-		} catch (error) {
-			console.error('Failed to toggle pin:', error);
-			pinned = !next;
-		} finally {
-			pinBusy = false;
-		}
-	}
 
 	// タイムライン（TimelinePost）と同じ描画経路を使う
 	$: rendered = renderNoteHtml(note.content, note.resolvedLinks);
@@ -156,32 +135,19 @@
 	<div
 		class="card bg-base-100 border-base-200/70 rounded-box relative block max-h-64 min-h-40 cursor-pointer overflow-hidden border p-3 shadow transition-shadow hover:shadow-md"
 		onclick={(e) => {
-			// 操作ボタン・WikiLinkへのクリックなら親の遷移を無視する
+			// WikiLinkへのクリックなら親の遷移を無視する
 			if ((e.target as HTMLElement).closest('a.wiki-link')) return;
-			if ((e.target as HTMLElement).closest('[data-card-action]')) return;
 			if (note.id) goto(`/home/note/${note.id}`);
 		}}
 		role="button"
 		tabindex="0"
-		onkeydown={(e) => {
-			if (e.target !== e.currentTarget) return;
-			if (e.key === 'Enter' && note.id) goto(`/home/note/${note.id}`);
-		}}
+		onkeydown={(e) => e.key === 'Enter' && note.id && goto(`/home/note/${note.id}`)}
 	>
-		{#if showPin}
-			<button
-				data-card-action
-				class="btn btn-ghost btn-xs btn-square absolute top-1 right-1 z-10 {pinned
-					? 'text-primary'
-					: 'text-base-content/40'}"
-				title={pinned ? 'ピンを外す' : 'ピン留め'}
-				aria-label={pinned ? 'ピンを外す' : 'ピン留め'}
-				aria-pressed={pinned}
-				onclick={(e) => {
-					e.stopPropagation();
-					togglePin();
-				}}
-				onkeydown={(e) => e.stopPropagation()}
+		{#if showPin && note.isPinned}
+			<span
+				class="text-primary pointer-events-none absolute top-1.5 right-1.5 z-10"
+				title="ピン留め中"
+				aria-label="ピン留め中"
 			>
 				<svg
 					xmlns="http://www.w3.org/2000/svg"
@@ -191,9 +157,13 @@
 				>
 					<path d={PIN_ICON} />
 				</svg>
-			</button>
+			</span>
 		{/if}
-		<h2 class="card-title mb-1 line-clamp-2 text-base font-bold {showPin ? 'pr-6' : ''}">
+		<h2
+			class="card-title mb-1 line-clamp-2 text-base font-bold {showPin && note.isPinned
+				? 'pr-6'
+				: ''}"
+		>
 			{note.title}
 		</h2>
 		<div
@@ -212,32 +182,17 @@
 {:else}
 	<div
 		class="card bg-base-100 border-base-200/70 rounded-box relative block max-h-64 min-h-40 cursor-pointer overflow-hidden border p-3 shadow transition-shadow hover:shadow-md"
-		onclick={(e) => {
-			if ((e.target as HTMLElement).closest('[data-card-action]')) return;
-			handleClick();
-		}}
+		onclick={handleClick}
 		role="button"
 		tabindex="0"
-		onkeydown={(e) => {
-			if (e.target !== e.currentTarget) return;
-			if (e.key === 'Enter') handleClick();
-		}}
+		onkeydown={(e) => e.key === 'Enter' && handleClick()}
 		aria-label="メモを編集"
 	>
-		{#if showPin}
-			<button
-				data-card-action
-				class="btn btn-ghost btn-xs btn-square absolute top-1 right-1 z-10 {pinned
-					? 'text-primary'
-					: 'text-base-content/40'}"
-				title={pinned ? 'ピンを外す' : 'ピン留め'}
-				aria-label={pinned ? 'ピンを外す' : 'ピン留め'}
-				aria-pressed={pinned}
-				onclick={(e) => {
-					e.stopPropagation();
-					togglePin();
-				}}
-				onkeydown={(e) => e.stopPropagation()}
+		{#if showPin && note.isPinned}
+			<span
+				class="text-primary pointer-events-none absolute top-1.5 right-1.5 z-10"
+				title="ピン留め中"
+				aria-label="ピン留め中"
 			>
 				<svg
 					xmlns="http://www.w3.org/2000/svg"
@@ -247,9 +202,13 @@
 				>
 					<path d={PIN_ICON} />
 				</svg>
-			</button>
+			</span>
 		{/if}
-		<h2 class="card-title mb-1 line-clamp-2 text-base font-bold {showPin ? 'pr-6' : ''}">
+		<h2
+			class="card-title mb-1 line-clamp-2 text-base font-bold {showPin && note.isPinned
+				? 'pr-6'
+				: ''}"
+		>
 			{note.title}
 		</h2>
 		<div

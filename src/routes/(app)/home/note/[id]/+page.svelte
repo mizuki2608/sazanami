@@ -29,6 +29,8 @@
 	let isCopying = $state(false);
 	let isPublic = $state(false);
 	let isUpdatingPublic = $state(false);
+	let isPinned = $state(false);
+	let isUpdatingPin = $state(false);
 
 	let tagList = $state<string[]>([]);
 	let isSavingTags = $state(false);
@@ -52,6 +54,8 @@
 			isCopying = false;
 			isPublic = Boolean(data.note.isPublic);
 			isUpdatingPublic = false;
+			isPinned = Boolean(data.note.isPinned);
+			isUpdatingPin = false;
 			tagList = [...((data.note.tags as string[] | undefined) ?? [])];
 			tagError = '';
 			isSavingTags = false;
@@ -284,6 +288,25 @@
 		}
 	}
 
+	// ピン留めの付け外し（楽観更新。失敗したら元に戻す）
+	async function togglePin() {
+		if (isUpdatingPin) return;
+		const next = !isPinned;
+		isUpdatingPin = true;
+		isPinned = next;
+		try {
+			const response = await fetch(`/api/notes/${data.note.id}/pin`, { method: 'POST' });
+			if (!response.ok) throw new Error(`status ${response.status}`);
+			const result = (await response.json()) as { isPinned?: boolean };
+			if (typeof result.isPinned === 'boolean') isPinned = result.isPinned;
+		} catch (error) {
+			console.error('Error toggling pin:', error);
+			isPinned = !next;
+		} finally {
+			isUpdatingPin = false;
+		}
+	}
+
 	// タグの追加・削除（楽観更新。失敗したら元に戻す）
 	async function saveTags(next: string[]) {
 		const previous = tagList;
@@ -339,6 +362,26 @@
 		<span class="text-base-content/50 text-xs">{formattedUpdatedAt}</span>
 	</div>
 	<div class="flex items-center gap-1">
+		<!-- ピン留めトグル -->
+		<button
+			class="btn btn-ghost btn-sm btn-square {isPinned ? 'text-primary' : 'text-base-content/40'}"
+			title={isPinned ? 'ピン留め中（クリックで外す）' : 'ピン留め（一覧の先頭に固定）'}
+			aria-label={isPinned ? 'ピンを外す' : 'ピン留め'}
+			aria-pressed={isPinned}
+			disabled={isUpdatingPin}
+			onclick={() => togglePin()}
+			type="button"
+		>
+			<svg
+				xmlns="http://www.w3.org/2000/svg"
+				viewBox="0 0 24 24"
+				class="h-4 w-4"
+				fill="currentColor"
+			>
+				<path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
+			</svg>
+		</button>
+
 		<!-- 公開/非公開トグル -->
 		<button
 			class="btn btn-ghost btn-sm btn-square {isPublic ? 'text-primary' : 'text-base-content/40'}"
