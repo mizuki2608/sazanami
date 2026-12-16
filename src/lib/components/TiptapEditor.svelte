@@ -382,6 +382,8 @@
 	let showBlockMenu = $state(false);
 	let blockMenuPos = $state({ top: 0, left: 0 });
 	let activeBlockPos = $state<number | null>(null);
+	// ハンドルが指しているノードの入れ子の深さ（0=最上位のブロック、1以上=リスト項目など）
+	let activeBlockDepth = 0;
 
 	const blockTypes = [
 		{ id: 'paragraph', label: 'テキスト' },
@@ -888,6 +890,10 @@
 			if (showBlockHandle && editable) {
 				extensions.push(
 					DragHandle.configure({
+						// リスト項目など入れ子のブロックにもハンドルを出す（ドラッグで並び替えできる）
+						nested: {
+							allowedContainers: ['bulletList', 'orderedList', 'taskList']
+						},
 						render: () => {
 							const el = document.createElement('div');
 							el.className = 'block-drag-handle';
@@ -897,6 +903,8 @@
 							el.addEventListener('click', (e) => {
 								e.preventDefault();
 								e.stopPropagation();
+								// リスト項目などの入れ子ノードはドラッグ移動だけ（種類変更メニューは出さない）
+								if (activeBlockDepth > 0) return;
 								openBlockMenu(el);
 							});
 							return el;
@@ -904,6 +912,7 @@
 						onNodeChange: ({ node }) => {
 							if (!node || !editor) {
 								activeBlockPos = null;
+								activeBlockDepth = 0;
 								return;
 							}
 							let found = -1;
@@ -914,7 +923,10 @@
 								}
 								return true;
 							});
-							if (found >= 0) activeBlockPos = found;
+							if (found >= 0) {
+								activeBlockPos = found;
+								activeBlockDepth = editor.state.doc.resolve(found).depth;
+							}
 						}
 					})
 				);
