@@ -47,6 +47,7 @@ export function noteListOrderBy(sort: NoteListSort): SQL[] {
 			return [desc(sql`lower(${notes.title})`), desc(notes.id)];
 		case 'updatedAt_desc':
 		default:
-			return [desc(notes.updatedAt), desc(notes.id)];
+			// 既定の並び順では、ピン留めしたノートを先頭に固定する（タイムラインと同じ）。
+			return [desc(notes.isPinned), desc(notes.updatedAt), desc(notes.id)];
 	}
 }
