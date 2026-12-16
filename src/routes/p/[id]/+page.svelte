@@ -64,6 +64,68 @@
 		</div>
 	</div>
 
+	{#snippet relatedCard(item: (typeof data.related.linked)[number], showAuthor: boolean)}
+		<a
+			href={`/p/${item.id}`}
+			class="card bg-base-100 border-base-200/70 rounded-box block border p-3 shadow transition-shadow hover:shadow-md"
+		>
+			<h3 class="line-clamp-2 text-sm font-bold">{item.title || '無題のノート'}</h3>
+			{#if item.excerpt}
+				<p class="text-base-content/60 mt-1 line-clamp-2 text-xs">{item.excerpt}</p>
+			{/if}
+			<div class="text-base-content/40 mt-2 flex items-center gap-2 text-[11px]">
+				{#if showAuthor}
+					<span class="truncate">@{item.authorUsername || item.authorName}</span>
+				{/if}
+				<span class="ml-auto shrink-0">
+					{format(new Date(item.updatedAt), 'yyyy/M/d', { locale: ja })}
+				</span>
+			</div>
+		</a>
+	{/snippet}
+
+	{#if data.related.linked.length > 0}
+		<section class="mt-8">
+			<h2 class="text-base-content/60 mb-3 text-sm font-semibold">
+				🔗 このノートからのリンク
+				<span class="text-base-content/40 font-normal">{data.related.linked.length}</span>
+			</h2>
+			<div class="grid grid-cols-2 gap-3 md:grid-cols-3">
+				{#each data.related.linked as item (item.id)}
+					{@render relatedCard(item, false)}
+				{/each}
+			</div>
+		</section>
+	{/if}
+
+	{#if data.related.sameAuthor.length > 0}
+		<section class="mt-8">
+			<h2 class="text-base-content/60 mb-3 text-sm font-semibold">
+				🧭 この人の関連ノート
+				<span class="text-base-content/40 font-normal">{data.related.sameAuthor.length}</span>
+			</h2>
+			<div class="grid grid-cols-2 gap-3 md:grid-cols-3">
+				{#each data.related.sameAuthor as item (item.id)}
+					{@render relatedCard(item, false)}
+				{/each}
+			</div>
+		</section>
+	{/if}
+
+	{#if data.related.otherAuthors.length > 0}
+		<section class="mt-8">
+			<h2 class="text-base-content/60 mb-3 text-sm font-semibold">
+				🌐 ほかの人の関連ノート
+				<span class="text-base-content/40 font-normal">{data.related.otherAuthors.length}</span>
+			</h2>
+			<div class="grid grid-cols-2 gap-3 md:grid-cols-3">
+				{#each data.related.otherAuthors as item (item.id)}
+					{@render relatedCard(item, true)}
+				{/each}
+			</div>
+		</section>
+	{/if}
+
 	<footer class="mt-8">
 		<a
 			href={profileHref}

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ulid } from 'ulid';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { notes, user } from '$lib/server/db/schema';
+import { notes, noteLinks, user } from '$lib/server/db/schema';
 import { load } from '../../src/routes/p/[id]/+page.server';
 
 /**
@@ -34,6 +34,11 @@ type PublicNoteData = {
 		bio: string | null;
 	};
 	excerpt: string;
+	related: {
+		linked: { id: string; title: string; excerpt: string; authorName: string }[];
+		sameAuthor: { id: string }[];
+		otherAuthors: { id: string }[];
+	};
 };
 
 const ORIGIN = 'https://sazanami.example';
@@ -49,6 +54,7 @@ describe('/p/[id] 公開ノートページ', () => {
 	let publicBoxNoteId: string;
 	let publicInboxNoteId: string;
 	let privateBoxNoteId: string;
+	let linkedPublicNoteId: string;
 
 	beforeAll(async () => {
 		userId = ulid();
@@ -68,6 +74,7 @@ describe('/p/[id] 公開ノートページ', () => {
 		publicBoxNoteId = ulid();
 		publicInboxNoteId = ulid();
 		privateBoxNoteId = ulid();
+		linkedPublicNoteId = ulid();
 
 		await db.insert(notes).values([
 			{
@@ -102,7 +109,24 @@ describe('/p/[id] 公開ノートページ', () => {
 				slug: 'private-box-note',
 				createdAt: new Date(),
 				updatedAt: new Date()
+			},
+			{
+				id: linkedPublicNoteId,
+				userId,
+				title: 'リンク先の公開ノート',
+				content: 'リンク先の本文です。',
+				isPublic: true,
+				status: 'box',
+				slug: 'linked-public-note',
+				createdAt: new Date(),
+				updatedAt: new Date()
 			}
+		]);
+
+		// 公開ノートから「公開ノート」と「非公開ノート」の両方へリンクしている状態にする
+		await db.insert(noteLinks).values([
+			{ sourceNoteId: publicBoxNoteId, targetNoteId: linkedPublicNoteId, createdAt: new Date() },
+			{ sourceNoteId: publicBoxNoteId, targetNoteId: privateBoxNoteId, createdAt: new Date() }
 		]);
 	});
 
@@ -149,5 +173,15 @@ describe('/p/[id] 公開ノートページ', () => {
 
 	it('存在しないIDは404', async () => {
 		await expect(loadPage(ulid())).rejects.toMatchObject({ status: 404 });
+	});
+
+	it('本文の下に出す関連リンクは公開ノートだけを返す（非公開は含めない）', async () => {
+		const data = await loadPage(publicBoxNoteId);
+
+		expect(data.related.linked.map((n) => n.id)).toEqual([linkedPublicNoteId]);
+		expect(data.related.linked[0].title).toBe('リンク先の公開ノート');
+		expect(data.related.linked[0].authorName).toBe('Public Author');
+		// 非公開ノートの存在は漏らさない
+		expect(data.related.linked.some((n) => n.id === privateBoxNoteId)).toBe(false);
 	});
 });
