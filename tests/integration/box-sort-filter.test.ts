@@ -137,6 +137,24 @@ describe('Box の並び替え（全件に適用）', () => {
 		expect(all).toHaveLength(65);
 		expect(new Set(all).size).toBe(65);
 	});
+
+	it('既定の並び順ではピン留めしたノートが先頭に来る（他の並び順には影響しない）', async () => {
+		// 一番古いノート（既定順なら末尾側）をピン留めする
+		const target = boxNotes[0];
+		await db.update(notes).set({ isPinned: true }).where(eq(notes.id, target.id));
+		try {
+			const res = await getNotes(notesRequest('status=box&limit=3'));
+			const body = (await res.json()) as { notes: { id: string }[] };
+			expect(body.notes[0].id).toBe(target.id);
+
+			// タイトル順など明示的な並び順はピンで歪まない
+			const byTitle = await getNotes(notesRequest('status=box&limit=3&sort=title_asc'));
+			const byTitleBody = (await byTitle.json()) as { notes: { title: string }[] };
+			expect(byTitleBody.notes[0].title).toBe('title 00');
+		} finally {
+			await db.update(notes).set({ isPinned: false }).where(eq(notes.id, target.id));
+		}
+	});
 });
 
 describe('タグ・公開範囲の絞り込み（全件に適用）', () => {

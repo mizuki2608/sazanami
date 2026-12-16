@@ -193,7 +193,7 @@
 
 	<div class="grid grid-cols-2 gap-3 md:grid-cols-3">
 		{#each displayedNotes as note (note.id)}
-			<MemoCard {note} linkToDetail={true} />
+			<MemoCard {note} linkToDetail={true} showPin />
 		{/each}
 	</div>
 
