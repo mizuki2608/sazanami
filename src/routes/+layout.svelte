@@ -1,4 +1,5 @@
 <script lang="ts">
+	import 'katex/dist/katex.min.css';
 	import '../app.css';
 	import type { LayoutData } from './$types';
 	import { browser } from '$app/environment';

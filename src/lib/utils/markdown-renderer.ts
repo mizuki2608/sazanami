@@ -1,5 +1,6 @@
 import { Marked, type Renderer, type Tokens } from 'marked';
 import { markedHighlight } from 'marked-highlight';
+import markedKatex from 'marked-katex-extension';
 import hljs from 'highlight.js/lib/common';
 import { renderWikiLinks } from '$lib/utils/note-utils';
 import { protectNoteEmbeds, restoreNoteEmbeds } from '$lib/utils/note-embeds';
@@ -119,6 +120,9 @@ export const renderer = {
 };
 
 customMarked.use({ gfm: true, renderer });
+// 数式（インライン $...$ / ブロック $$...$$）を KaTeX で描画する。
+// nonStandard: 日本語のように $ の前後に空白を置かない本文でも認識させる。
+customMarked.use(markedKatex({ throwOnError: false, nonStandard: true }));
 
 /**
  * 本文がTiptap由来のHTMLかどうかの判定。

@@ -26,29 +26,45 @@ export function decodeRaw(base64: string): string {
 	return new TextDecoder().decode(bytes);
 }
 
-type FenceState = { fence: string | null };
+type FenceState = { fence: string | null; math: boolean };
 
 const FENCE_OPEN_RE = /^\s{0,3}(`{3,}|~{3,})/;
+// `$$` で始まるブロック数式（インラインの `$...$` は対象外）
+const MATH_BLOCK_LINE_RE = /^\s{0,3}\$\$/;
 
 function updateFence(line: string, state: FenceState): boolean {
-	// returns true when this line is part of a fenced code block (including the fence lines)
-	const open = FENCE_OPEN_RE.exec(line);
+	// returns true when this line is part of a protected region (code fence or math block)
+	if (state.math) {
+		if (line.trim().endsWith('$$')) state.math = false;
+		return true;
+	}
 	if (state.fence) {
+		const open = FENCE_OPEN_RE.exec(line);
 		if (open && open[1][0] === state.fence[0] && open[1].length >= state.fence.length) {
 			const rest = line.slice(open[0].length).trim();
 			if (rest === '') state.fence = null;
 		}
 		return true;
 	}
+	const open = FENCE_OPEN_RE.exec(line);
 	if (open) {
 		state.fence = open[1];
+		return true;
+	}
+	if (MATH_BLOCK_LINE_RE.test(line)) {
+		const trimmed = line.trim();
+		const closesOnSameLine = trimmed.length > 4 && trimmed.endsWith('$$');
+		if (!closesOnSameLine) state.math = true;
 		return true;
 	}
 	return false;
 }
 
-/** インラインコード（`...`、``...``）の外側だけに fn を適用する */
-function mapOutsideInlineCode(line: string, fn: (segment: string) => string): string {
+/**
+ * インラインコード（`...`、``...``）とインライン数式（$...$）の外側だけに fn を適用する。
+ * 数式は Markdown 上でそのまま保持したいので、&nbsp; 置換や HTML マスクの対象から外す。
+ */
+function mapOutsideInlineCodeAndMath(line: string, fn: (segment: string) => string): string {
 	let out = '';
 	let i = 0;
 	while (i < line.length) {
@@ -65,8 +81,24 @@ function mapOutsideInlineCode(line: string, fn: (segment: string) => string): st
 			out += line.slice(i);
 			return out;
 		}
-		let next = line.indexOf('`', i);
-		if (next === -1) next = line.length;
+		if (line[i] === '$') {
+			const math = /^\$(?!\$)((?:\\.|[^$\n])+?)\$(?!\$)/.exec(line.slice(i));
+			if (math) {
+				out += math[0];
+				i += math[0].length;
+				continue;
+			}
+			out += '$';
+			i++;
+			continue;
+		}
+		let next = line.length;
+		for (let j = i; j < line.length; j++) {
+			if (line[j] === '`' || line[j] === '$') {
+				next = j;
+				break;
+			}
+		}
 		out += fn(line.slice(i, next));
 		i = next;
 	}
@@ -80,7 +112,7 @@ function mapOutsideInlineCode(line: string, fn: (segment: string) => string): st
  * コード（フェンス・インラインコード）の中は書き換えない。
  */
 export function normalizeMarkdown(markdown: string): string {
-	const state: FenceState = { fence: null };
+	const state: FenceState = { fence: null, math: false };
 	const lines = markdown.replace(/\r\n/g, '\n').split('\n');
 	const out: string[] = [];
 	for (const line of lines) {
@@ -91,7 +123,7 @@ export function normalizeMarkdown(markdown: string): string {
 		// 行全体が nbsp だけなら空行扱い（ProseMirror の空段落表現）
 		if (/^[^\S\n]*&nbsp;[^\S\n]*$/.test(line)) continue;
 		let next = line.replace(/\u00a0/g, ' ');
-		next = mapOutsideInlineCode(next, (seg) => seg.replace(/&nbsp;/g, ' '));
+		next = mapOutsideInlineCodeAndMath(next, (seg) => seg.replace(/&nbsp;/g, ' '));
 		out.push(next);
 	}
 	return out.join('\n');
@@ -104,7 +136,7 @@ export function normalizeMarkdown(markdown: string): string {
  * - 末尾の余分な空行を1つの改行に揃える
  */
 export function postProcessMarkdown(markdown: string): string {
-	const state: FenceState = { fence: null };
+	const state: FenceState = { fence: null, math: false };
 	const lines = markdown.replace(/\r\n/g, '\n').split('\n');
 	const out: string[] = [];
 	let blankRun = 0;
@@ -120,7 +152,7 @@ export function postProcessMarkdown(markdown: string): string {
 			continue;
 		}
 		blankRun = 0;
-		out.push(unwrapAutolink(line));
+		out.push(mapOutsideInlineCodeAndMath(line, unwrapAutolink));
 	}
 	while (out.length > 0 && out[out.length - 1] === '') out.pop();
 	return out.length > 0 ? out.join('\n') + '\n' : '';
@@ -217,40 +249,22 @@ const HTML_BLOCK_LINE_RE = /^\s{0,3}<\/?(?:[a-zA-Z][a-zA-Z0-9-]*)(?:\s|\/?>|$)/;
 const FOOTNOTE_DEF_RE = /^\s{0,3}\[\^[^\]]+\]:/;
 const HTML_INLINE_TAG_RE = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?\/?>/g;
 const FOOTNOTE_REF_RE = /\[\^[^\]]+\]/g;
-// `$...$` の数式（通貨の $100 は誤検出しないよう、数式らしい記号を要求する）
-const INLINE_MATH_RE = /\$(?!\$)(?=\S)([^$\n]*?\S)\$(?!\$)/g;
-const MATH_HINT_RE = /[\\^_={}]|\\[a-zA-Z]+/;
-// `$$` で始まるブロック数式
-const MATH_BLOCK_LINE_RE = /^\s{0,3}\$\$/;
 
 /**
  * Tiptap のスキーマで表現できない Markdown（生 HTML・脚注）を、テキストとして
  * ではなく「原文のまま」保持するためのプレースホルダに置き換える。
  * プレースホルダは RawMarkdownNodes が受け取り、保存時は原文に戻る。
+ * 数式（$...$ / $$...$$）は Mathematics 拡張が扱うためマスクしない。
  */
 export function maskLossyMarkdown(markdown: string): string {
 	if (!markdown) return markdown;
-	const state: FenceState = { fence: null };
+	const state: FenceState = { fence: null, math: false };
 	const lines = markdown.replace(/\r\n/g, '\n').split('\n');
 	const out: string[] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		if (updateFence(line, state)) {
 			out.push(line);
-			continue;
-		}
-		if (MATH_BLOCK_LINE_RE.test(line)) {
-			const chunk = [line];
-			const trimmed = line.trim();
-			const closesOnSameLine = trimmed.length > 4 && trimmed.endsWith('$$');
-			if (!closesOnSameLine) {
-				while (i + 1 < lines.length) {
-					i++;
-					chunk.push(lines[i]);
-					if (lines[i].trim().endsWith('$$')) break;
-				}
-			}
-			out.push(`${BLOCK_PLACEHOLDER_PREFIX}${encodeRaw(chunk.join('\n'))}${PLACEHOLDER_SUFFIX}`);
 			continue;
 		}
 		if (FOOTNOTE_DEF_RE.test(line)) {
@@ -272,13 +286,8 @@ export function maskLossyMarkdown(markdown: string): string {
 			continue;
 		}
 		out.push(
-			mapOutsideInlineCode(line, (seg) => {
-				let result = seg.replace(INLINE_MATH_RE, (m, inner: string) =>
-					MATH_HINT_RE.test(inner)
-						? `${INLINE_PLACEHOLDER_PREFIX}${encodeRaw(m)}${PLACEHOLDER_SUFFIX}`
-						: m
-				);
-				result = result.replace(
+			mapOutsideInlineCodeAndMath(line, (seg) => {
+				let result = seg.replace(
 					HTML_INLINE_TAG_RE,
 					(m) => `${INLINE_PLACEHOLDER_PREFIX}${encodeRaw(m)}${PLACEHOLDER_SUFFIX}`
 				);

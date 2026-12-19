@@ -61,6 +61,19 @@ describe('postProcessMarkdown', () => {
 	});
 });
 
+describe('数式ブロックの保護（postProcessMarkdown）', () => {
+	const md = '$$\n\\begin{aligned}\na &= b\n\nc &= d\n\\end{aligned}\n$$';
+
+	it('数式ブロック内の空行は畳まない', () => {
+		expect(postProcessMarkdown(md)).toBe(md + '\n');
+	});
+
+	it('インライン数式の中は後処理しない', () => {
+		const inline = '式 $[a](b)$ です';
+		expect(postProcessMarkdown(inline)).toBe(inline + '\n');
+	});
+});
+
 describe('escapeMarkdownText', () => {
 	it('単語中のアンダースコアはエスケープしない', () => {
 		expect(escapeMarkdownText('a_b_c')).toBe('a_b_c');
@@ -136,14 +149,28 @@ describe('maskLossyMarkdown', () => {
 		expect(masked).toContain('@@SZNM_RAW_BLOCK:');
 	});
 
-	it('インライン数式は退避し、通貨の $100 は触らない', () => {
+	it('数式はマスクせずそのまま通し、通貨の $100 も触らない', () => {
+		// 数式は Mathematics 拡張（inlineMath / blockMath）が担当するため、原文のまま残す
 		const md = '$E=mc^2$ と $100 と $x_1$';
 		const masked = maskLossyMarkdown(md);
-		const inlines = [...masked.matchAll(/@@SZNM_RAW_INLINE:([A-Za-z0-9+/=]+)@@/g)].map((m) =>
-			decodeRaw(m[1])
-		);
-		expect(inlines).toEqual(['$E=mc^2$', '$x_1$']);
-		expect(masked).toContain('$100');
+		expect(masked).toBe(md);
+		expect(masked).not.toContain('@@SZNM_RAW');
+	});
+
+	it('ブロック数式はマスクせずそのまま通す', () => {
+		const math = '$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$';
+		const md = `${math}\n\n<script>alert(1)</script>`;
+		const masked = maskLossyMarkdown(md);
+
+		expect(masked).toContain(math);
+		expect(masked).not.toContain('<script>');
+		expect(masked).toContain('@@SZNM_RAW_BLOCK:');
+	});
+
+	it('数式の中の HTML 風の記法や &nbsp; は変換しない', () => {
+		const md = '$a&nbsp;b < c > d$';
+		expect(normalizeMarkdown(md)).toBe(md);
+		expect(maskLossyMarkdown(md)).toBe(md);
 	});
 
 	it('コードブロックの中のHTMLはマスクしない', () => {
