@@ -22,6 +22,11 @@ describe('公開ノートページ /p/[id] の数式描画', () => {
 						username: 'mizuki',
 						image: null
 					},
+					related: {
+						linked: [],
+						sameAuthor: [],
+						otherAuthors: []
+					},
 					ogp: {
 						type: 'article',
 						siteName: 'Sazanami',
