@@ -249,6 +249,16 @@ ul[data-type='taskList'] li > div > p {
 	border-radius: 0.5rem;
 }
 
+/* 数式（KaTeX）: 長い式は横スクロールさせ、ページ幅を崩さない */
+.katex-display {
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 0.25rem 0;
+}
+.katex-display > .katex {
+	white-space: nowrap;
+}
+
 .md-image-broken {
 	display: none !important;
 }

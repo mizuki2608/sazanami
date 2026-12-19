@@ -18,6 +18,8 @@
 	import { YoutubeNode, isYoutubeUrl } from './extensions/YoutubeNode';
 	import { BookmarkNode } from './extensions/BookmarkNode';
 	import { RawMarkdownBlock, RawMarkdownInline } from './extensions/RawMarkdownNodes';
+	import { Mathematics } from '@tiptap/extension-mathematics';
+	import { MathInputRules } from './extensions/MathInputRules';
 	import { Markdown } from '@tiptap/markdown';
 	import {
 		applyMarkdownEscapePolicy,
@@ -94,6 +96,52 @@
 	let toastMessage = $state('');
 	let toastKind = $state<'success' | 'error'>('success');
 	let toastTimer: ReturnType<typeof setTimeout>;
+
+	// --- 数式（インライン/ブロック）のTeX編集ダイアログ ---
+	type MathNodeKind = 'inline' | 'block';
+	let mathEdit = $state<{ kind: MathNodeKind; pos: number } | null>(null);
+	let mathEditLatex = $state('');
+	let mathEditInputEl = $state<HTMLTextAreaElement>();
+
+	function openMathEdit(
+		kind: MathNodeKind,
+		node: { attrs?: Record<string, unknown> },
+		pos: number
+	) {
+		if (!editable) return;
+		mathEditLatex = String(node.attrs?.latex ?? '');
+		mathEdit = { kind, pos };
+		void tick().then(() => {
+			mathEditInputEl?.focus();
+			mathEditInputEl?.select();
+		});
+	}
+
+	function closeMathEdit() {
+		mathEdit = null;
+		editor?.view.focus();
+	}
+
+	/** クリックした数式ノードのTeXを更新する（位置がずれていたら何もしない） */
+	function confirmMathEdit() {
+		const ed = editor;
+		const current = mathEdit;
+		if (!ed || !current) return;
+		const latex = mathEditLatex.trim();
+		if (!latex) return;
+		const node = ed.state.doc.nodeAt(current.pos);
+		const expectedType = current.kind === 'inline' ? 'inlineMath' : 'blockMath';
+		if (!node || node.type.name !== expectedType) {
+			mathEdit = null;
+			return;
+		}
+		if (current.kind === 'inline') {
+			ed.chain().focus().updateInlineMath({ latex, pos: current.pos }).run();
+		} else {
+			ed.chain().focus().updateBlockMath({ latex, pos: current.pos }).run();
+		}
+		mathEdit = null;
+	}
 
 	// 貼り付けたURLの横に出す「ブックマークカードにする」チップ
 	let bookmarkChip = $state<{
@@ -881,6 +929,16 @@
 				BookmarkNode,
 				RawMarkdownBlock,
 				RawMarkdownInline,
+				Mathematics.configure({
+					katexOptions: { throwOnError: false },
+					inlineOptions: {
+						onClick: (node, pos) => openMathEdit('inline', node, pos)
+					},
+					blockOptions: {
+						onClick: (node, pos) => openMathEdit('block', node, pos)
+					}
+				}),
+				MathInputRules,
 				Markdown
 			];
 
@@ -1145,6 +1203,10 @@
 
 <svelte:window
 	onkeydown={(e) => {
+		if (mathEdit && e.key === 'Escape') {
+			e.preventDefault();
+			closeMathEdit();
+		}
 		if (showExtractDialog && e.key === 'Escape') {
 			e.preventDefault();
 			closeExtractDialog();
@@ -1462,6 +1524,57 @@
 		</div>
 	{/if}
 
+	<!-- 数式のTeX編集ダイアログ -->
+	{#if mathEdit}
+		<div
+			class="modal modal-open z-[200]"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="math-dialog-title"
+			data-testid="math-edit-dialog"
+		>
+			<form
+				class="modal-box border-base-200/70 max-w-lg border"
+				onsubmit={(e) => {
+					e.preventDefault();
+					confirmMathEdit();
+				}}
+			>
+				<h3 id="math-dialog-title" class="text-base font-bold">
+					{mathEdit.kind === 'inline' ? 'インライン数式を編集' : 'ブロック数式を編集'}
+				</h3>
+				<p class="text-base-content/60 mt-1 text-xs">
+					TeX（LaTeX）で入力します。{mathEdit.kind === 'inline'
+						? 'インラインは $...$、ブロックは $$...$$ として保存されます。'
+						: 'ブロック数式は複数行の TeX を書けます。'}
+				</p>
+				<label class="mt-3 block">
+					<span class="label-text text-xs">TeX</span>
+					<textarea
+						bind:this={mathEditInputEl}
+						bind:value={mathEditLatex}
+						class="textarea textarea-bordered mt-1 w-full font-mono text-sm"
+						rows={mathEdit.kind === 'inline' ? 3 : 6}
+						placeholder={mathEdit.kind === 'inline' ? 'E=mc^2' : '\\sum_{i=1}^{n} x_i'}
+						aria-label="TeX"
+						disabled={!editable}
+					></textarea>
+				</label>
+				<div class="modal-action">
+					<button type="button" class="btn btn-ghost btn-sm" onclick={closeMathEdit}>
+						キャンセル
+					</button>
+					<button type="submit" class="btn btn-primary btn-sm" disabled={!mathEditLatex.trim()}>
+						保存
+					</button>
+				</div>
+			</form>
+			<button type="button" class="modal-backdrop" onclick={closeMathEdit} aria-label="閉じる">
+				close
+			</button>
+		</div>
+	{/if}
+
 	{#if toastMessage}
 		<div class="toast toast-top toast-center z-[210]">
 			<div class="alert py-2 text-sm {toastKind === 'error' ? 'alert-error' : 'alert-success'}">
@@ -1551,5 +1664,17 @@
 	:global(.tiptap img.ProseMirror-selectednode) {
 		outline: 2px solid var(--color-primary);
 		outline-offset: 2px;
+	}
+
+	/* 数式ノード（クリックでTeX編集） */
+	:global(.tiptap-mathematics-render) {
+		cursor: pointer;
+	}
+	:global(.tiptap-mathematics-render--editable:hover) {
+		background-color: var(--color-base-200);
+		border-radius: 0.25rem;
+	}
+	:global(.tiptap .tiptap-mathematics-render[data-type='block-math']) {
+		margin: 0.75rem 0;
 	}
 </style>
